@@ -1,0 +1,36 @@
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Node / build
+node_modules/
+dist/
+build/
+out/
+.vite/
+*.tsbuildinfo
+
+# Rust / Tauri
+target/
+apps/desktop/src-tauri/binaries/
+apps/desktop/src-tauri/gen/
+
+# Tests
+coverage/
+test-results/
+playwright-report/
+fixtures/projects/large-*/
+
+# Logs
+*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
