@@ -20,12 +20,12 @@ export function useWorkspace() {
   const request = useRef<AbortController | null>(null);
   const writing = useRef(false);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (force = false) => {
     if (request.current || writing.current) return;
     const controller = new AbortController();
     request.current = controller;
     try {
-      const response = await fetch('/api/athena/workspace', {
+      const response = await fetch(force ? '/api/athena/workspace?refresh' : '/api/athena/workspace', {
         cache: 'no-store', headers: etag.current ? { 'If-None-Match': etag.current } : {},
         signal: controller.signal,
       });
@@ -47,18 +47,20 @@ export function useWorkspace() {
 
   useEffect(() => {
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 1200);
-    const focus = () => void refresh();
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 1200);
+    const focus = () => { if (!document.hidden) void refresh(); };
     window.addEventListener('focus', focus);
+    document.addEventListener('visibilitychange', focus);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener('focus', focus);
+      document.removeEventListener('visibilitychange', focus);
       request.current?.abort();
       request.current = null;
     };
   }, [refresh]);
 
-  const apply = useCallback(async (action: Action) => {
+  const perform = useCallback(async (action: Action) => {
     if (writing.current) return null;
     request.current?.abort();
     request.current = null;
@@ -74,7 +76,7 @@ export function useWorkspace() {
       etag.current = '"' + saved.workspace.revision + '"';
       setWorkspace(saved.workspace);
       setConnectionError('');
-      return saved.id;
+      return saved;
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
       return null;
@@ -85,5 +87,7 @@ export function useWorkspace() {
     }
   }, [refresh]);
 
-  return { workspace, refresh, apply, saving, connectionError, actionError, dismissError: () => setActionError('') };
+  const apply = useCallback(async (action: Action) => (await perform(action))?.id ?? null, [perform]);
+
+  return { workspace, refresh, apply, perform, saving, connectionError, actionError, dismissError: () => setActionError('') };
 }

@@ -11,6 +11,7 @@ Updated: 2026-12-01
 - Northstar prototype previews parts of M0 and M2 with browser-based proposal review, a task board, a shared Markdown fixture and workflow model, a CLI and a stdio MCP server.
 - The browser, CLI, and stdio server now share a writable Markdown workspace. The working slice includes proposal creation and review, task creation and claims, context packs, reported checks, and verification. It covers parts of M2-02 through M2-11 and the whole-diagram review path.
 - Kanban cards move between columns and reorder within them with pointer or keyboard input. The diagram opens on Current and supports inline directional creation, placement on blank canvas, and renaming. These cover the drag portion of M2-01 and the directional creation portion of M3.
+- The board previews the exact drop position and opens task details on demand. The canvas arranges connected nodes, saves manual placement, and supports session undo and redo. A workspace switcher opens tasks, diagrams, documents, and reviews by name or ID.
 
 ## Active
 
@@ -23,8 +24,8 @@ Updated: 2026-12-01
 ## Known limitations
 
 - The spec is a pre-implementation draft. Spikes S1–S4 may change parts of it (serialisation, layout persistence, locking, sidecar packaging).
-- Performance budgets are targets and have not been measured.
-- The browser opens a configured project with the Node adapter. Diagram review accepts one existing diagram at a time, and a stale base is refused. Layout and document authoring, native integration, and the Rust conformance suite remain outside this slice.
+- Full performance budgets remain unmeasured. The audit log records a local measurement of unchanged workspace polling.
+- The browser opens a configured project with the Node adapter. Diagram review accepts one existing diagram at a time, and a stale base is refused. Wireframe and document authoring, native integration, and the Rust conformance suite remain outside this slice.
 
 ## Next action
 

@@ -1,10 +1,12 @@
 import { z } from 'zod';
-import { appendFrontmatterLinks, appendMarkdown, checkSchema, diagramDiff, docId, editDiagramNode, editFields, elementId, hashValue, makeMarkdown, nodeSides, readDiagram, readDocument, replaceDiagram, setDiagramModel, stages, type Source, type Task, type TaskStage, type Workspace } from './workspace.ts';
+import { appendFrontmatterLinks, appendMarkdown, checkSchema, diagramDiff, docId, editDiagramNode, editFields, elementId, hashValue, makeMarkdown, nodeSides, readDiagram, readDocument, replaceDiagram, setDiagramModel, setNodePositions, stages, type Source, type Task, type TaskStage, type Workspace } from './workspace.ts';
 
 export const actorName = z.string().trim().min(1).max(80).regex(/^[^\p{C}]+$/u);
 const titleText = z.string().trim().min(1).max(150);
 const noteText = z.string().trim().min(1).max(6000);
 const taskKey = { task: docId, base: hashValue };
+const diagramKey = { target: docId, base: hashValue };
+const coordinate = z.number().min(-100_000).max(100_000);
 const proposalKey = { proposal: docId, base: hashValue, contentBase: hashValue.optional() };
 export const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('approve'), ...proposalKey }),
@@ -16,10 +18,13 @@ export const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('move-task'), ...taskKey, stage: z.enum(stages), before: docId.optional() }),
   z.object({ type: z.literal('record-run'), ...taskKey, summary: noteText, checks: z.array(checkSchema).min(1).max(100), before: docId.optional() }),
   z.object({
-    type: z.literal('edit-node'), target: docId, base: hashValue, text: z.string().trim().min(1).max(300),
+    type: z.literal('edit-node'), ...diagramKey, text: z.string().trim().min(1).max(300),
     node: elementId.optional(), connection: z.object({ anchor: elementId, side: z.enum(nodeSides) }).optional(),
-    position: z.object({ x: z.number().min(-100_000).max(100_000), y: z.number().min(-100_000).max(100_000) }).optional(),
+    position: z.object({ x: coordinate, y: coordinate }).optional(),
   }),
+  z.object({ type: z.literal('move-node'), ...diagramKey, node: elementId, x: coordinate, y: coordinate,
+    preserve: z.array(z.object({ id: elementId, x: coordinate, y: coordinate })).max(1000).optional() }),
+  z.object({ type: z.literal('restore-diagram'), ...diagramKey, text: z.string().min(1).max(300_000) }),
   z.object({
     type: z.literal('propose'), target: docId, base: hashValue, title: titleText, summary: noteText, task: docId.optional(),
     content: z.union([z.object({ text: z.string().min(1).max(300_000) }), z.object({ model: z.record(z.string(), z.unknown()) })]),
@@ -120,7 +125,28 @@ function checkActor(workspace: Workspace, action: Action, actor: Actor) {
   if (actor.kind === 'human') return;
   requireThat(workspace.settings.write_policy?.mode !== 'read-only', 'policy_denied', 'This workspace is read-only for agents.');
   requireThat(!['approve', 'request-changes', 'verify', 'ready', 'move-task'].includes(action.type), 'policy_denied', 'This decision belongs to a human reviewer.');
-  requireThat(action.type !== 'edit-node', 'proposal_required', 'Agents submit diagram edits through proposals.');
+  requireThat(!['edit-node', 'move-node', 'restore-diagram'].includes(action.type), 'proposal_required', 'Agents submit diagram edits through proposals.');
+}
+
+function assertTaskMove(workspace: Workspace, task: Task, target: TaskStage, now: number) {
+  if (task.status === target) return;
+  if (target === 'ready') readiness(workspace, task);
+  if (target === 'doing') {
+    requireThat(task.status === 'review' ? !blockedBy(workspace, task).length : availableToClaim(workspace, task, now),
+      'not_ready', 'Move an approved, unblocked task to In progress.');
+  }
+  if (target === 'review') throw new WorkspaceError('checks_required', 'Record passing checks before moving to Review.');
+  if (target === 'done') requireThat(canVerify(workspace, task), 'validation_failed', 'Move a task to Done from Review after its checks pass.');
+}
+
+export function taskMoveProblem(workspace: Workspace, task: Task, target: TaskStage) {
+  try {
+    assertTaskMove(workspace, task, target, Date.now());
+    return null;
+  } catch (error) {
+    if (error instanceof WorkspaceError) return { code: error.code, message: error.message };
+    throw error;
+  }
 }
 
 export function stageTasks(workspace: Workspace, stage: TaskStage) {
@@ -156,6 +182,25 @@ export function planAction(workspace: Workspace, input: unknown, actor: Actor, n
   const claim = () => ({ by: actor.name, session: nonce, since: timestamp,
     expires: new Date(now + (workspace.settings.claims?.lease_minutes ?? 120) * 60_000).toISOString() });
 
+  if (action.type === 'move-node' || action.type === 'restore-diagram') {
+    const diagram = workspace.diagrams.find(({ id }) => id === action.target);
+    requireThat(diagram, 'not_found', 'The diagram could not be found.');
+    requireHash(diagram, action.base);
+    if (action.type === 'move-node') {
+      const nodes = new Map(diagram.model.nodes.map((node) => [node.id, node]));
+      requireThat(nodes.has(action.node), 'not_found', 'The node could not be found.');
+      const keep = [...new Map((action.preserve ?? []).map((entry) => [entry.id, entry])).values()]
+        .filter(({ id }) => id !== action.node && nodes.get(id)?.meta?.athenaPlacement?.anchor === action.node &&
+          !diagram.model.overrides?.some((entry) => entry.id === id && entry.pinned));
+      const text = setNodePositions(diagram.text, [{ id: action.node, x: action.x, y: action.y }, ...keep]);
+      return { id: action.node, edits: [set(diagram, text)] };
+    }
+    const { doc } = readDocument({ path: diagram.path, hash: diagram.hash, text: action.text });
+    requireThat(doc.id === diagram.id && doc.type === 'diagram', 'validation_failed', 'The history belongs to another diagram.');
+    readDiagram(doc);
+    return { id: diagram.id, edits: [set(diagram, replaceDiagram(diagram.text, doc.text))] };
+  }
+
   if (action.type === 'edit-node') {
     const diagram = workspace.diagrams.find(({ id }) => id === action.target);
     requireThat(diagram, 'not_found', 'The diagram could not be found.');
@@ -173,7 +218,7 @@ export function planAction(workspace: Workspace, input: unknown, actor: Actor, n
     const text = editDiagramNode(diagram.text, {
       node: { id, text: action.text, type: kind[diagram.model.kind], ...(connection ? { meta: { athenaPlacement: connection } } : {}) },
       edge: connection ? { id: 'edge-' + nonce, from: connection.anchor, to: id } : undefined,
-      position: connection ? undefined : action.position,
+      position: action.position,
     });
     return { id, edits: [set(diagram, text)] };
   }
@@ -261,18 +306,8 @@ export function planAction(workspace: Workspace, input: unknown, actor: Actor, n
   switch (action.type) {
     case 'move-task': {
       if (action.before === task.id) return { id: task.id, edits: [] };
-      let fields: Record<string, unknown> = {};
-      if (task.status !== action.stage) {
-        fields = { status: action.stage, claim: null };
-        if (action.stage === 'ready') readiness(workspace, task);
-        if (action.stage === 'doing') {
-          requireThat(task.status === 'review' ? !blockedBy(workspace, task).length : availableToClaim(workspace, task, now),
-            'not_ready', 'Move an approved, unblocked task to In progress.');
-          fields.claim = claim();
-        }
-        if (action.stage === 'review') throw new WorkspaceError('checks_required', 'Record passing checks before moving to Review.');
-        if (action.stage === 'done') requireThat(canVerify(workspace, task), 'validation_failed', 'Move a task to Done from Review after its checks pass.');
-      }
+      assertTaskMove(workspace, task, action.stage, now);
+      const fields = task.status === action.stage ? {} : { status: action.stage, claim: action.stage === 'doing' ? claim() : null };
       return { id: task.id, edits: placeTask(workspace, task, action.stage, action.before, fields) };
     }
     case 'ready':

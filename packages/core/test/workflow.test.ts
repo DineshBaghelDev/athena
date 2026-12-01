@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { diagramRanks } from '../src/diagram-layout.ts';
 import { appendFrontmatterLinks, contextPack, diagramDiff, editFields, loadWorkspace, readDiagram, readDocument, type Source } from '../src/workspace.ts';
 import { human, nextTask, planAction, WorkspaceError } from '../src/workflow.ts';
 
@@ -97,4 +98,32 @@ test('connected add and rename edit only the diagram block and keep its YAML com
   const renamed = planAction(updated, { type: 'edit-node', target: doc.id, base: doc.hash, text: 'Receipts', node: 'node-receipt' }, human, Date.now(), 'rename');
   assert.match(renamed.edits[0].text, /text: Receipts/);
   assert.throws(() => planAction(ws, add, agent, Date.now(), 'agent'), (error) => error instanceof WorkspaceError && error.code === 'proposal_required');
+});
+
+test('diagram placement and history preserve prose and reject a stale base', () => {
+  const initial = fixture().diagrams[0];
+  const source = initial.text.replace('direction: LR', 'direction: LR # retain comment');
+  const load = (text: string) => loadWorkspace(files.map((file) => file.path === initial.path
+    ? { ...file, text, hash: hash(text) } : file), 'position', 'northstar');
+  const edit = { type: 'move-node', target: initial.id, node: 'worker', x: 140, y: 260, base: hash(source) };
+  const moved = planAction(load(source), edit, human, Date.now(), 'move').edits[0].text;
+  const current = load(moved);
+  assert.deepEqual(current.diagrams[0].model.overrides?.find(({ id }) => id === 'worker'), { id: 'worker', x: 140, y: 260, pinned: true });
+  assert.match(moved, /# retain comment/);
+  assert.throws(() => planAction(current, edit, human, Date.now(), 'stale'), (error) => error instanceof WorkspaceError && error.code === 'stale_base');
+
+  const withProse = moved + '\nAdditional prose.\n';
+  const restore = { type: 'restore-diagram', target: initial.id, base: hash(withProse), text: source };
+  assert.equal(planAction(load(withProse), restore, human, Date.now(), 'undo').edits[0].text, source + '\nAdditional prose.\n');
+  assert.throws(() => planAction(load(withProse), restore, agent, Date.now(), 'agent'), (error) => error instanceof WorkspaceError && error.code === 'proposal_required');
+});
+
+test('automatic layout ranks use connections and also place disconnected cycles', () => {
+  const diagram = fixture().diagrams[0].model;
+  assert.deepEqual(diagramRanks({ ...diagram, nodes: [...diagram.nodes].reverse() }), [['producer'], ['api'], ['events'], ['worker']]);
+  const extra = (id: string) => ({ id, text: id, type: 'service' });
+  assert.deepEqual(diagramRanks({ ...diagram,
+    nodes: [...diagram.nodes, extra('cycle-a'), extra('cycle-b')],
+    edges: [...diagram.edges, { id: 'forward', from: 'cycle-a', to: 'cycle-b' }, { id: 'back', from: 'cycle-b', to: 'cycle-a' }],
+  }), [['producer', 'cycle-a'], ['api', 'cycle-b'], ['events'], ['worker']]);
 });

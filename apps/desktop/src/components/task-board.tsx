@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { ArrowLeft, ArrowRight, Check, Circle, Clipboard, FileText, FlaskConical, LockKeyhole, Plus, X } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { ArrowRight, Check, Circle, Clipboard, FileText, FlaskConical, LockKeyhole, Plus, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -9,22 +9,32 @@ import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Kanban } from '@/components/kanban';
 import { contextPack, stageLabels, type Check as RunCheck, type Task, type TaskStage, type Workspace } from '../../../../packages/core/src/workspace.ts';
-import { availableToClaim, blockedBy, canVerify, claimExpired, latestRun, verificationSteps, type Action } from '../../../../packages/core/src/workflow.ts';
+import { availableToClaim, blockedBy, canVerify, claimExpired, latestRun, taskMoveProblem, verificationSteps, type Action } from '../../../../packages/core/src/workflow.ts';
 
 type Saver = (action: Action) => Promise<string | null>;
 type FormState = { onClose: () => void; onSave: Saver; saving: boolean; error: string };
 
-export function TaskBoard({ workspace, selectedId, selectedDiagram, onSelect, onAction, onReview, onDiagram, saving, error, clearError }: {
+export function TaskBoard({ workspace, selectedId, selectedDiagram, onSelect, onAction, onReview, onCloseTask, saving, error, clearError }: {
   workspace: Workspace; selectedId: string | null; selectedDiagram?: string; onSelect: (id: string) => void;
-  onAction: Saver; onReview: (id: string) => void; onDiagram: () => void; saving: boolean; error: string; clearError: () => void;
+  onAction: Saver; onReview: (id: string) => void; onCloseTask: () => void; saving: boolean; error: string; clearError: () => void;
 }) {
   const [packOpen, setPackOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [runTask, setRunTask] = useState<{ task: Task; before?: string } | null>(null);
   const [copyStatus, setCopyStatus] = useState('');
+  const [moveError, setMoveError] = useState('');
   const tasks = workspace.tasks;
-  const selected = tasks.find(({ id }) => id === selectedId) ?? tasks.find(({ status }) => status === 'doing' || status === 'review') ??
-    tasks.find(({ status }) => status === 'ready') ?? tasks.find(({ status }) => status === 'draft') ?? tasks[0];
+  const selected = tasks.find(({ id }) => id === selectedId);
+  useEffect(() => {
+    if (!selectedId || packOpen || creating || runTask) return;
+    function onEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      onCloseTask();
+      requestAnimationFrame(() => document.getElementById('kanban-' + selectedId)?.focus({ preventScroll: true }));
+    }
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [selectedId, onCloseTask, packOpen, creating, runTask]);
   const run = selected ? latestRun(workspace, selected.id) : null;
   const blocked = selected ? blockedBy(workspace, selected).map((id) => tasks.find((task) => task.id === id)?.title ?? id) : [];
   const proposal = workspace.proposals.find(({ id, status }) => status === 'open' && selected?.links.includes(id));
@@ -38,29 +48,34 @@ export function TaskBoard({ workspace, selectedId, selectedDiagram, onSelect, on
   }
 
   async function move(task: Task, stage: TaskStage, before: string | undefined, keyboard: boolean) {
-    onSelect(task.id);
+    setMoveError('');
+    clearError();
     if (stage === 'review' && task.status === 'doing' && task.claim) {
-      clearError();
       setRunTask({ task, before });
       return;
     }
+    const problem = taskMoveProblem(workspace, task, stage);
+    if (problem) { setMoveError(problem.message); return; }
     await onAction({ type: 'move-task', task: task.id, base: task.hash, stage, before });
     if (keyboard) requestAnimationFrame(() => document.getElementById('kanban-' + task.id)?.focus({ preventScroll: true }));
   }
 
   return (
     <>
-      <div className="editor-toolbar">
-        <span>Tasks <span className="crumb-divider">/</span> <strong>Task board</strong></span>
-        <div className="toolbar-actions">
-          <Button size="sm" variant="outline" onClick={onDiagram}><ArrowLeft />Diagrams</Button>
-          <Button size="sm" onClick={() => { clearError(); setCreating(true); }}><Plus />New task</Button>
-        </div>
-      </div>
-      <div className="editor-heading board-heading"><div><h1>Task board</h1><p>Drag cards to reorder or move them between stages.</p></div></div>
-      <div className="board-body">
-        <Kanban workspace={workspace} selected={selected?.id} disabled={saving} onSelect={onSelect} onMove={move} />
-        {selected && <section className="task-detail" aria-labelledby="selected-task-title">
+      <header className="surface-bar">
+        <div className="surface-title"><h1>Task board</h1></div>
+        <Button size="sm" onClick={() => { clearError(); setMoveError(''); setCreating(true); }}><Plus />New task</Button>
+      </header>
+      <div className="board-body" data-detail={!!selected}>
+        <Kanban workspace={workspace} selected={selected?.id} disabled={saving} onSelect={(id) => { setMoveError(''); onSelect(id); }} onMove={move} />
+        {moveError && <div className="board-notice" role="alert"><span>{moveError}</span>
+          <Button size="icon-xs" variant="ghost" onClick={() => setMoveError('')} aria-label="Dismiss move error"><X /></Button></div>}
+        {selected && <aside className="task-detail" aria-labelledby="selected-task-title">
+          <header className="task-panel-bar"><span>Task details</span>
+            <Button size="icon-sm" variant="ghost" aria-label="Close task" title="Close task" onClick={() => {
+              onCloseTask(); requestAnimationFrame(() => document.getElementById('kanban-' + selected.id)?.focus({ preventScroll: true }));
+            }}><X /></Button></header>
+          <div className="task-detail-body">
           <div className="task-detail-top"><div><h2 id="selected-task-title">{selected.title}</h2><code>{selected.id}</code></div>
             <Badge variant="secondary" className="stage-badge" data-stage={selected.status}>{stageLabels[selected.status]}</Badge></div>
           {selected.requirement && <p>{selected.requirement}</p>}
@@ -85,6 +100,7 @@ export function TaskBoard({ workspace, selectedId, selectedDiagram, onSelect, on
               {run.verify.map(({ step, result, excerpt }) => <li key={step}><strong>{result}</strong><span>{step}{excerpt && ' — ' + excerpt}</span></li>)}
             </ul>
           </section>}
+          </div>
           <div className="task-actions">
             <Button variant="outline" onClick={() => { setCopyStatus(''); setPackOpen(true); }}><FileText />View context pack</Button>
             {selected.status === 'draft' && (proposal
@@ -100,7 +116,7 @@ export function TaskBoard({ workspace, selectedId, selectedDiagram, onSelect, on
               onClick={() => void onAction({ type: 'verify', task: selected.id, base: selected.hash })}>Verify and mark done<Check /></Button>}
             {selected.status === 'done' && <span className="decision-message"><Check />{run ? 'Verified' : 'Done'}</span>}
           </div>
-        </section>}
+        </aside>}
       </div>
       <Dialog open={packOpen} onOpenChange={setPackOpen}>
         <DialogContent className="context-dialog">
@@ -109,11 +125,7 @@ export function TaskBoard({ workspace, selectedId, selectedDiagram, onSelect, on
           <DialogFooter><span role="status">{copyStatus}</span><Button variant="outline" onClick={() => void copyPack()}><Clipboard />Copy context</Button></DialogFooter>
         </DialogContent>
       </Dialog>
-      {creating && <NewTask {...formProps} diagram={selectedDiagram} onClose={() => setCreating(false)} onSave={async (action) => {
-        const id = await onAction(action);
-        if (id) onSelect(id);
-        return id;
-      }} />}
+      {creating && <NewTask {...formProps} diagram={selectedDiagram} onClose={() => setCreating(false)} />}
       {runTask && <RecordRun {...formProps} {...runTask} onClose={() => setRunTask(null)} />}
     </>
   );

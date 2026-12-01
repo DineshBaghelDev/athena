@@ -17,9 +17,9 @@ Open [Athena](http://127.0.0.1:5173/). The first launch creates Northstar in `.a
 2. Open the linked task. Approval moves it to **Ready**. Claim it in Athena or through an agent tool, and use **View context pack** for the acceptance criteria and applied diagram.
 3. Record the results of checks you actually ran. Passing all required checks moves the task to **Review**. **Verify and mark done** is the final human decision.
 
-Drag cards to reorder a column or move between stages. A drop into **Review** opens the run form. Approval and verification still apply to drops. With the keyboard, focus a card, pick it up with **Space**, move with the arrow keys, and drop with **Space**.
+Drag cards to reorder a column or move between stages. The insertion line marks where the card will land. A drop into **Review** opens the run form, and approval and verification gates still apply. With the keyboard, focus a card, pick it up with **Space**, move with the arrow keys, and drop with **Space**. Use **Ctrl+K** or **⌘K** to find a task, diagram, document, or review.
 
-On the Current diagram, select a node and use a **+** on any side to add a connected node. Double-click open canvas to add a standalone node, or double-click a node to rename it. **Enter** saves the label and **Esc** cancels. The canvas also has **New proposal** for changes you want reviewed before they apply. The browser reads external Markdown changes automatically.
+On the Current diagram, drag nodes to move them or select a node and use a **+** on any side to add a connected node. Double-click open canvas to add a standalone node, or double-click a node to rename it. **Enter** saves the label and **Esc** cancels. Use Undo and Redo in the canvas toolbar for recent edits in this session. **Diagram actions → New proposal** opens the review workflow. The browser reads external Markdown changes automatically.
 
 ## Connect the CLI and MCP
 

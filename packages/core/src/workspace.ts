@@ -178,6 +178,29 @@ export function editDiagramNode(text: string, change: DiagramNodeEdit) {
   return text.slice(0, span.begin) + model + text.slice(span.begin + span.raw.length);
 }
 
+export function setNodePositions(text: string, positions: { id: string; x: number; y: number }[]) {
+  const span = diagramSpan(text);
+  const yaml = parseDocument(span.raw);
+  const model = diagramSchema.parse(yaml.toJS());
+  for (const { id, x, y } of positions) {
+    const index = model.overrides?.findIndex((entry) => entry.id === id) ?? -1;
+    if (index === -1) {
+      const existing = yaml.get('overrides', true);
+      const entry = { id, x, y, pinned: true };
+      if (isSeq(existing)) existing.add(yaml.createNode(entry));
+      else yaml.set('overrides', [entry]);
+    } else {
+      for (const [key, value] of Object.entries({ x, y, pinned: true })) {
+        const field = yaml.getIn(['overrides', index, key], true);
+        if (isScalar(field)) field.value = value;
+        else yaml.setIn(['overrides', index, key], value);
+      }
+    }
+  }
+  const modelText = yaml.toString({ lineWidth: 0 }).trimEnd().replace(/\n/g, span.eol);
+  return text.slice(0, span.begin) + modelText + text.slice(span.begin + span.raw.length);
+}
+
 export function editFields(text: string, fields: Record<string, unknown>) {
   const span = frontSpan(text);
   const parsed = parseDocument(span.yaml);

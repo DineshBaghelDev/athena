@@ -1,19 +1,23 @@
 import { useEffect, useState } from 'react';
-import { Clipboard, Columns2, PanelRightOpen, X } from 'lucide-react';
+import { Clipboard, Ellipsis, FileText, GitPullRequest, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { DiagramCanvas } from '@/components/diagram';
+import { JumpDialog } from '@/components/jump';
 import { NewProposal, ProposalInspector, RequestChanges } from '@/components/review';
 import { Explorer, StatusBar, Titlebar, type Screen } from '@/components/shell';
 import { TaskBoard } from '@/components/task-board';
 import { useWorkspace } from '@/workspace';
 import { markdownSections, type DiagramDocument, type Proposal } from '../../../packages/core/src/workspace.ts';
+import type { Action } from '../../../packages/core/src/workflow.ts';
 
 type DiagramVersion = 'current' | 'proposed' | 'before';
+type DiagramHistory = { hash: string; past: string[]; future: string[] };
 
 export function App() {
-  const { workspace, refresh, apply, saving, connectionError, actionError, dismissError } = useWorkspace();
+  const { workspace, refresh, apply, perform, saving, connectionError, actionError, dismissError } = useWorkspace();
   const [screen, setScreen] = useState<Screen>('diagram');
   const [inspector, setInspector] = useState(false);
   const [version, setVersion] = useState<DiagramVersion>('current');
@@ -25,16 +29,27 @@ export function App() {
   const [request, setRequest] = useState<Proposal | null>(null);
   const [newProposal, setNewProposal] = useState<DiagramDocument | null>(null);
   const [connect, setConnect] = useState(false);
+  const [jump, setJump] = useState(false);
+  const [histories, setHistories] = useState<Record<string, DiagramHistory>>({});
   const projectTitle = workspace?.project.title;
 
   useEffect(() => { document.title = projectTitle ? 'Athena — ' + projectTitle : 'Athena'; }, [projectTitle]);
+  useEffect(() => {
+    if (!projectTitle) return;
+    const shortcut = (event: KeyboardEvent) => {
+      if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.key.toLowerCase() !== 'k' || event.defaultPrevented) return;
+      event.preventDefault();
+      setJump((open) => !open);
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [projectTitle]);
 
-  const titlebar = <Titlebar workspace={workspace ?? undefined} onRefresh={() => void refresh()} onConnect={() => setConnect(true)} />;
   if (!workspace) return <div className="app-shell">
-    {titlebar}
+    <Titlebar onRefresh={() => void refresh(true)} onConnect={() => setConnect(true)} />
     <main className="workspace-start" aria-live="polite">
       <h1>{connectionError ? 'Workspace unavailable' : 'Opening workspace…'}</h1>
-      {connectionError && <><p>{connectionError}</p><Button onClick={() => void refresh()}>Try again</Button></>}
+      {connectionError && <><p>{connectionError}</p><Button onClick={() => void refresh(true)}>Try again</Button></>}
     </main>
   </div>;
 
@@ -53,6 +68,8 @@ export function App() {
   const currentPath = screen === 'board' ? 'tasks/' : screen === 'notes' ? note?.path : diagram?.path;
   const busy = saving || !!connectionError;
   const error = connectionError || actionError;
+  const savedHistory = diagram ? histories[diagram.id] : undefined;
+  const history = savedHistory?.hash === diagram?.hash ? savedHistory : undefined;
 
   function navigate(next: Screen, id?: string) {
     setScreen(next);
@@ -65,6 +82,7 @@ export function App() {
       setVersion('current');
     }
     if (next === 'notes' && id) setNoteId(id);
+    if (next === 'board') setTaskId(id ?? null);
   }
 
   function openReview(id: string) {
@@ -84,54 +102,86 @@ export function App() {
     if (id) { setProposalId(id); setVersion('current'); setSelected(null); }
   }
 
+  async function saveDiagram(action: Extract<Action, { type: 'edit-node' | 'move-node' }>) {
+    if (!diagram) return null;
+    const before = diagram;
+    const result = await perform(action);
+    const after = result?.workspace.diagrams.find(({ id }) => id === before.id);
+    if (after && before.hash !== after.hash) setHistories((all) => ({
+      ...all, [before.id]: {
+        hash: after.hash, past: [...(all[before.id]?.hash === before.hash ? all[before.id].past : []), before.text].slice(-20), future: [],
+      },
+    }));
+    return result?.id ?? null;
+  }
+
+  async function restoreDiagram(direction: 'undo' | 'redo') {
+    if (!diagram || !history || busy) return false;
+    const saved = direction === 'undo' ? history.past.at(-1) : history.future.at(-1);
+    if (!saved) return false;
+    const result = await perform({ type: 'restore-diagram', target: diagram.id, base: history.hash, text: saved });
+    const restored = result?.workspace.diagrams.find(({ id }) => id === diagram.id);
+    if (!restored) return false;
+    setHistories((all) => ({ ...all, [diagram.id]: direction === 'undo'
+      ? { hash: restored.hash, past: history.past.slice(0, -1), future: [...history.future, diagram.text] }
+      : { hash: restored.hash, past: [...history.past, diagram.text], future: history.future.slice(0, -1) },
+    }));
+    setSelected(null);
+    return true;
+  }
+
   return (
     <div className="app-shell">
-      {titlebar}
       <div className="workspace-content">
         {error && <div className="workspace-banner" role="alert"><span>{error}</span>
-          {connectionError ? <Button size="sm" variant="outline" onClick={() => void refresh()}>Reconnect</Button>
+          {connectionError ? <Button size="sm" variant="outline" onClick={() => void refresh(true)}>Reconnect</Button>
             : <Button size="icon-sm" variant="ghost" aria-label="Dismiss error" onClick={dismissError}><X /></Button>}
         </div>}
         <div className="workspace-shell" data-inspector={showReview}>
           <Explorer workspace={workspace} screen={screen} selected={screen === 'notes' ? note?.id : diagram?.id}
-            proposal={showReview ? proposal?.id : undefined} navigate={navigate} openReview={openReview} />
+            proposal={showReview ? proposal?.id : undefined} navigate={navigate} openReview={openReview}
+            onJump={() => setJump(true)} onRefresh={() => void refresh(true)} onConnect={() => setConnect(true)} />
           <main className="editor">
             {screen === 'diagram' && (
               <>
-                <div className="editor-toolbar">
-                  <span>Diagrams {diagram && <><span className="crumb-divider">/</span> <strong>{diagram.title}</strong></>}</span>
+                <header className="surface-bar">
+                  <div className="surface-title"><h1>{diagram?.title ?? 'Diagrams'}</h1>{diagram?.description && <p>{diagram.description}</p>}</div>
                   <div className="toolbar-actions">
-                    {!inspector && proposal && <Button variant="outline" size="sm" onClick={() => openReview(proposal.id)}><PanelRightOpen />Review proposal</Button>}
-                    <Button variant="outline" size="sm" onClick={() => navigate('board')}><Columns2 />Task board</Button>
+                    {showReview && <Button variant="ghost" size="icon-sm" className="mobile-review-close" aria-label="Close review" onClick={() => setInspector(false)}><X /></Button>}
+                    {!inspector && proposal && <Button variant="outline" size="sm" className="review-trigger" aria-label="Review proposal"
+                      onClick={() => openReview(proposal.id)}><GitPullRequest /><span>Review proposal</span></Button>}
+                    {diagram && !showReview && <DropdownMenu>
+                      <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="Diagram actions" title="Diagram actions"><Ellipsis /></Button></DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem disabled={busy} onSelect={() => { dismissError(); setNewProposal(diagram); }}><GitPullRequest />New proposal</DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>}
                   </div>
-                </div>
+                </header>
                 {diagram && original && activeDiagram ? <>
-                  <div className="editor-heading diagram-heading">
-                    <div><h1>{diagram.title}</h1>{diagram.description && <p>{diagram.description}</p>}</div>
-                    {comparing && <ToggleGroup type="single" variant="outline" spacing={0} value={activeVersion} onValueChange={(value) => {
+                  {comparing && <div className="review-version-bar"><ToggleGroup type="single" variant="outline" spacing={0} value={activeVersion} onValueChange={(value) => {
                       if (value === 'current' || value === 'proposed' || value === 'before') { setVersion(value); setSelected(null); }
                     }} aria-label="Diagram version" className="version-toggle">
-                      {activeVersion === 'before' && <ToggleGroupItem value="before" aria-label="Diagram before proposal">Before</ToggleGroupItem>}
+                      {canShowBefore && <ToggleGroupItem value="before" aria-label="Diagram before proposal">Before</ToggleGroupItem>}
                       <ToggleGroupItem value="current" aria-label="Current diagram">Current</ToggleGroupItem>
                       <ToggleGroupItem value="proposed" aria-label="Proposed diagram">Proposed</ToggleGroupItem>
-                    </ToggleGroup>}
-                  </div>
+                    </ToggleGroup></div>}
                   <DiagramCanvas key={diagram.id + ':' + activeVersion} id="diagram-canvas" current={original} visible={activeDiagram}
-                    version={activeVersion} showChanges={activeVersion === 'proposed'} selected={selected} onSelect={setSelected}
-                    editing={activeVersion === 'current' ? {
+                    showChanges={activeVersion === 'proposed'} selected={selected} onSelect={setSelected}
+                    editing={activeVersion === 'current' && !showReview ? {
                       base: diagram.hash, saving: busy,
-                      save: (change) => apply({ type: 'edit-node', target: diagram.id, ...change }),
-                      propose: () => { dismissError(); setNewProposal(diagram); },
+                      save: (change) => saveDiagram({ type: 'edit-node', target: diagram.id, ...change }),
+                      move: (change) => saveDiagram({ type: 'move-node', target: diagram.id, ...change }),
+                      canUndo: !!history?.past.length, canRedo: !!history?.future.length, restore: restoreDiagram,
                     } : undefined} />
                 </> : <div className="workspace-start"><h1>No diagram available</h1><p>Open a valid Markdown diagram from the project.</p></div>}
               </>
             )}
             {screen === 'board' && <TaskBoard workspace={workspace} selectedId={taskId} selectedDiagram={diagram?.id} onSelect={setTaskId}
-              onAction={apply} onReview={openReview} onDiagram={() => navigate('diagram')} saving={busy} error={actionError} clearError={dismissError} />}
+              onAction={apply} onReview={openReview} onCloseTask={() => setTaskId(null)} saving={busy} error={actionError} clearError={dismissError} />}
             {screen === 'notes' && (
               <>
-                <div className="editor-toolbar"><span>Docs {note && <><span className="crumb-divider">/</span><strong>{note.title}</strong></>}</span></div>
-                <div className="editor-heading"><h1>{note?.title ?? 'No docs'}</h1></div>
+                <header className="surface-bar"><div className="surface-title"><h1><FileText aria-hidden="true" />{note?.title ?? 'Docs'}</h1></div></header>
                 {note && <article className="notes-body">
                   {markdownSections(note.body).map(({ title, text }, index) => <section key={index}>{title && <h2>{title}</h2>}<p>{text}</p></section>)}
                 </article>}
@@ -140,7 +190,7 @@ export function App() {
           </main>
           {showReview && proposal && <ProposalInspector proposal={proposal} linked={linked} selected={selected}
             onSelect={(id, removed) => { setVersion(removed ? canShowBefore ? 'before' : 'current' : 'proposed'); setSelected(id); }}
-            onOpenTask={(id) => { setTaskId(id); navigate('board'); }}
+            onOpenTask={(id) => navigate('board', id)}
             onApprove={() => void approve()} onRequest={() => { dismissError(); setRequest(proposal); }}
             onClose={() => setInspector(false)} disabled={busy} />}
         </div>
@@ -152,6 +202,11 @@ export function App() {
         onClose={() => { setNewProposal(null); dismissError(); }}
         onSave={async (action) => { const id = await apply(action); if (id) openReview(id); return id; }} saving={busy} error={actionError} />}
       {connect && <ConnectAgent root={workspace.directory} onClose={() => setConnect(false)} />}
+      {jump && <JumpDialog workspace={workspace} close={() => setJump(false)} choose={(destination) => {
+        if (destination.kind === 'proposal') openReview(destination.id);
+        else if (destination.kind === 'task') navigate('board', destination.id);
+        else navigate(destination.kind, destination.kind === 'board' ? undefined : destination.id);
+      }} />}
     </div>
   );
 }

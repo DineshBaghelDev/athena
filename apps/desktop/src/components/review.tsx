@@ -33,7 +33,7 @@ export function ProposalInspector({ proposal, linked, selected, onSelect, onOpen
     <aside className="review-panel" aria-labelledby="review-heading">
       <div className="review-top">
         <h2 id="review-heading">Review proposal</h2>
-        <span className="proposal-id" title={proposal.id}>{proposal.id === 'prop-014' ? 'P-014' : proposal.id.slice(0, 13)}</span>
+        {open && <span className="proposal-id">Open</span>}
         <Button variant="ghost" size="icon-sm" title="Hide proposal" aria-label="Hide proposal" onClick={onClose}><PanelRightClose /></Button>
       </div>
       <div className="review-body">
@@ -51,16 +51,14 @@ export function ProposalInspector({ proposal, linked, selected, onSelect, onOpen
               <Icon className={change + '-icon'} /><span>{label}</span>
             </Button>;
           })}
-          {!changed.length && <p className="muted-copy">{model ? 'Diagram metadata or layout changed.' : 'The proposed diagram is unavailable.'}</p>}
+          {!changed.length && <p className="muted-copy">{model ? 'No node or connector changes.' : 'The proposed diagram is unavailable.'}</p>}
         </section>
-        <Separator />
-        <section className="review-section" aria-labelledby="linked-task-heading">
+        {!!linked.length && <><Separator /><section className="review-section" aria-labelledby="linked-task-heading">
           <h4 id="linked-task-heading">{linked.length > 1 ? 'Linked tasks' : 'Linked task'}</h4>
           {linked.map((task) => <Button key={task.id} variant="outline" className="review-row" onClick={() => onOpenTask(task.id)}>
             <SquareCheckBig /><span>{task.title}</span><Badge variant="secondary" className="stage-badge" data-stage={task.status}>{stageLabels[task.status]}</Badge>
           </Button>)}
-          {!linked.length && <p className="muted-copy">No task is linked.</p>}
-        </section>
+        </section></>}
         {(selectedNode || selectedChange) && (
           <div className="element-details" aria-live="polite">
             <strong>{selectedNode?.text ?? selectedChange?.label}</strong>

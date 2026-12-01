@@ -1,7 +1,10 @@
+import { watch, type FSWatcher } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { join } from 'node:path';
 import type { Plugin } from 'vite';
 import { ZodError } from 'zod';
 import { human, WorkspaceError } from '../../../packages/core/src/workflow.ts';
+import type { Workspace } from '../../../packages/core/src/workspace.ts';
 import { openWorkspace } from '../../../packages/fs/src/northstar.ts';
 
 function send(res: ServerResponse, status: number, body: unknown) {
@@ -26,6 +29,31 @@ export function athenaApi(): Plugin {
   let opening: ReturnType<typeof openWorkspace> | undefined;
   const store = () => opening ??= openWorkspace().catch((error) => { opening = undefined; throw error; });
   let queue = Promise.resolve();
+  let watcher: FSWatcher | undefined;
+  let watchAttempted = false;
+  let generation = 0;
+  let cached: { workspace: Workspace; generation: number; checkedAt: number } | undefined;
+
+  function closeWatcher() {
+    watcher?.close();
+    watcher = undefined;
+  }
+
+  async function snapshot(force: boolean) {
+    const workspaceStore = await store();
+    if (!watchAttempted) {
+      watchAttempted = true;
+      try {
+        watcher = watch(join(workspaceStore.root, '.athena'), { recursive: true, persistent: false }, () => { generation++; });
+        watcher.on('error', closeWatcher);
+      } catch { /* Fall back to reading the project on each request. */ }
+    }
+    if (!force && watcher && cached?.generation === generation && Date.now() - cached.checkedAt < 8_000) return cached.workspace;
+    const started = generation;
+    const workspace = await workspaceStore.read();
+    cached = { workspace, generation: started, checkedAt: Date.now() };
+    return workspace;
+  }
 
   function schedule<T>(operation: () => Promise<T>) {
     const result = queue.then(operation);
@@ -41,7 +69,7 @@ export function athenaApi(): Plugin {
     }
     const route = req.url?.split('?')[0];
     if (req.method === 'GET' && route === '/workspace') {
-      const workspace = await schedule(async () => (await store()).read());
+      const workspace = await schedule(() => snapshot(req.url === '/workspace?refresh'));
       const etag = '"' + workspace.revision + '"';
       if (req.headers['if-none-match'] === etag) {
         res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-store' }).end();
@@ -57,13 +85,17 @@ export function athenaApi(): Plugin {
         return;
       }
       const input = await requestBody(req);
-      send(res, 200, await schedule(async () => (await store()).apply(input, human)));
+      send(res, 200, await schedule(async () => {
+        cached = undefined;
+        return (await store()).apply(input, human);
+      }));
       return;
     }
     send(res, 404, { code: 'not_found', message: 'Unknown Athena request.' });
   }
 
-  function attach(server: { middlewares: { use: (route: string, handler: (req: IncomingMessage, res: ServerResponse) => void) => unknown } }) {
+  function attach(server: { httpServer?: { once: (event: 'close', callback: () => void) => unknown } | null; middlewares: { use: (route: string, handler: (req: IncomingMessage, res: ServerResponse) => void) => unknown } }) {
+    server.httpServer?.once('close', closeWatcher);
     server.middlewares.use('/api/athena', (req, res) => {
       void serve(req, res).catch((error: unknown) => {
         if (error instanceof WorkspaceError) {

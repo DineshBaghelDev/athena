@@ -56,3 +56,14 @@ The test used a separate writable workspace. The default Northstar project was l
 | Canvas | Added a connected node from a directional control and confirmed immediate label focus. Renamed a node inline and added a standalone node by double-clicking the pane. Adding in view kept existing nodes stationary. An offscreen insertion moved the camera only far enough to show the input, and Escape canceled the draft. |
 | Layout | Before, Done was clipped at 910 × 678. All five columns now fit at that size. At 390 × 844 the board scrolls inside its own region, and the canvas add and cancel controls worked. The browser reported no errors or warnings in the isolated run. |
 | Tests and build | All nine tests and the strict TypeScript/Vite build passed. |
+
+## 2026-12-01 — Workspace interaction redesign
+
+| Check | Result |
+| --- | --- |
+| Kanban | Used native pointer input in an isolated project to reorder a lane, move a task across lanes, and attempt a move blocked by a dependency. The blocked task stayed in its lane and the app explained the gate. Reordered two Done cards and confirmed their order after reloading the final build. |
+| Canvas | Moved an existing node, undid and redid the move, added a connected node from its parent's directional control, and confirmed the saved node and placement after reloading. The final build drew the graph from its model connections and loaded the manual overrides. |
+| Review and handoff | Approved a proposal, opened its linked task directly, claimed it with the CLI, and confirmed the claim on the browser board. Recorded test check results in the isolated workspace and verified the task to Done. Confirmed the accepted proposal exposes Before and Current. |
+| Navigation and layout | Opened a task with Ctrl+K and closed its details with Escape. At 390 × 844 the review was reachable below the shorter canvas with no horizontal page overflow, and Close review returned to editing. No browser warnings or errors were recorded in the final handoff check. |
+| Unchanged workspace polling | Five same-project conditional requests through Node fetch returned 304. Median local response time was 153 ms before and 6 ms after. A CLI claim was visible to the workspace API with filesystem polling active. |
+| Tests and build | All 11 tests and the strict TypeScript/Vite build passed. New checks cover graph ranks driven by actual connections, disconnected cycles, manual placement, and CAS-safe history restore. |
