@@ -77,3 +77,12 @@ The test used a separate writable workspace. The default Northstar project was l
 | Review | Submitted a new diagram change through the CLI as a test agent. It appeared under Needs review and applied from the browser. The manual proposal form was absent. |
 | Clean start | Opened the separate blank project in the browser, confirmed the canvas and board were empty, and confirmed zero nodes, edges, tasks, and proposals through the workspace API. |
 | Tests and build | All 13 tests passed, including blank initialization, retained user records, persisted node type and placement, and connector detours. The TypeScript/Vite build passed and the design detector returned no findings. |
+
+## 2026-12-01 — Connecting existing boxes
+
+| Check | Result |
+| --- | --- |
+| Pointer drops | On the built app in an isolated project, dropped a connector on a box and confirmed four boxes stayed in their original positions. Duplicate, self, and off-canvas drops left the box and edge counts unchanged. Dropping on open canvas still opened the name editor, and Escape discarded that draft. |
+| Keyboard and edge editing | Used Shift+Enter on a handle, changed the highlighted target with the arrow keys, canceled with Escape, and made a reverse connection with Enter. Labeled and removed a connector, undid the removal, and confirmed the labeled connector reappeared after reloading. The checked flow reported no browser errors or warnings. |
+| Persistence | New core tests cover connection writes with YAML comments and CRLF, same-direction duplicates, reverse connections, stale hashes, agent policy, label clearing, deletion, and undo. The existing live workspace reopened after the preview restarted and accepted the connector action schema. |
+| Tests and build | All 15 tests and the TypeScript/Vite production build passed. The design detector returned no findings. |

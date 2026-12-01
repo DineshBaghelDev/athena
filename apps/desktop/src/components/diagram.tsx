@@ -3,12 +3,13 @@ import {
   Background, BackgroundVariant, BaseEdge, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, ViewportPortal,
   useReactFlow, useStore, type Edge, type EdgeProps, type Node, type NodeProps,
 } from '@xyflow/react';
-import { ChevronDown, Columns3, Database, Diamond, Layers2, Maximize, Minus, Monitor, Plus, Radio, Redo2, Settings, StickyNote, Undo2 } from 'lucide-react';
+import { Check, ChevronDown, Columns3, Database, Diamond, Layers2, Maximize, Minus, Monitor, Pencil, Plus, Radio, Redo2, Settings, StickyNote, Trash2, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { diagramDiff, diagramNodeKinds, nodeSides, type Diagram, type DiagramNode, type NodeSide } from '../../../../packages/core/src/workspace.ts';
 import { diagramBox, diagramPort, diagramRanks, nearestBoxPosition, routeDiagramWire, type Point } from '../../../../packages/core/src/diagram-layout.ts';
-import type { Action } from '../../../../packages/core/src/workflow.ts';
+import { connectorProblem, type Action } from '../../../../packages/core/src/workflow.ts';
 
 const { width: nodeWidth, height: nodeHeight, gapX, gapY } = diagramBox;
 const ports: Record<NodeSide, Position> = { left: Position.Left, right: Position.Right, top: Position.Top, bottom: Position.Bottom };
@@ -18,25 +19,27 @@ const offsets: Record<NodeSide, Point> = {
 };
 const opposite: Record<NodeSide, NodeSide> = { left: 'right', right: 'left', top: 'bottom', bottom: 'top' };
 
-function wirePath(start: Point, end: Point, side: NodeSide) {
+function wirePath(start: Point, end: Point, side: NodeSide, targetSide?: NodeSide) {
   const distance = Math.max(36, Math.hypot(end.x - start.x, end.y - start.y) * .42);
-  const { x, y } = offsets[side];
-  const dx = Math.sign(x) * distance;
-  const dy = Math.sign(y) * distance;
-  return `M ${start.x} ${start.y} C ${start.x + dx} ${start.y + dy} ${end.x - dx} ${end.y - dy} ${end.x} ${end.y}`;
+  const control = (point: Point, face: NodeSide) => `${point.x + Math.sign(offsets[face].x) * distance} ${point.y + Math.sign(offsets[face].y) * distance}`;
+  return `M ${start.x} ${start.y} C ${control(start, side)} ${control(end, targetSide ?? opposite[side])} ${end.x} ${end.y}`;
 }
 
 type NodeUpdate = Omit<Extract<Action, {type: 'edit-node'}>, 'type' | 'target'>;
 type NodeMove = Omit<Extract<Action, {type: 'move-node'}>, 'type' | 'target'>;
+type ConnectorChange = Extract<Action, { type: 'edit-connector' }>['change'];
 type Connection = NonNullable<NodeUpdate['connection']>;
 type Draft = { base: string; location: Point; label: string; node?: string; connection?: Connection; kind: string };
-type Wire = Connection & { end: Point };
-type Pull = Connection & { pointer: number; start: Point; moved: boolean };
+type WireTarget = { id: string; side: NodeSide; location: Point; issue: string | null };
+type Wire = Connection & { base: string; end: Point; target?: WireTarget; keyboard?: boolean };
+type Pull = Connection & { base: string; pointer: number; start: Point; moved: boolean; screen: Point };
+type EdgeLabelDraft = { id: string; base: string; label: string };
 type ConnectorEvent = PointerEvent<HTMLButtonElement>;
 type LabelEditor = { initial: string; kinds: readonly string[]; saving: boolean; setKind: (kind: string) => void;
   change: (text: string) => void; save: () => void; cancel: () => void };
 type GraphNode = Node<DiagramNode & {
   change: 'added' | 'changed' | ''; visiblePorts: NodeSide[];
+  drop?: { side: NodeSide; blocked: boolean };
   edit?: LabelEditor;
   connector?: { add: (anchor: string, side: NodeSide) => void;
     start: (event: ConnectorEvent, anchor: string, side: NodeSide) => void;
@@ -110,10 +113,12 @@ const SystemNode = memo(function SystemNode({ data, selected }: NodeProps<GraphN
   const Icon = nodeIcons[data.type] ?? Layers2;
   const edit = data.edit;
   return (
-    <div className="system-node" data-change={data.change} data-selected={selected || !!edit} data-editing={!!edit}>
+    <div className="system-node" data-change={data.change} data-selected={selected || !!edit} data-editing={!!edit}
+      data-connect={data.drop ? data.drop.blocked ? 'blocked' : 'ready' : undefined}>
       {nodeSides.map((side) => (
         <Fragment key={side}>
-          <Handle className="system-port" id={side} position={ports[side]} type="target" data-visible={data.visiblePorts.includes(side)} />
+          <Handle className="system-port" id={side} position={ports[side]} type="target" data-visible={data.visiblePorts.includes(side)}
+            data-magnet={data.drop?.side === side && !data.drop.blocked} />
           <Handle className="system-port" id={side} position={ports[side]} type="source" data-visible={false} />
         </Fragment>
       ))}
@@ -121,7 +126,8 @@ const SystemNode = memo(function SystemNode({ data, selected }: NodeProps<GraphN
       {edit ? <NodeLabel type={data.type} edit={edit} /> : <div className="system-label"><strong title={data.text}>{data.text}</strong><span>{data.meta?.description ?? typeLabel(data.type)}</span></div>}
       {data.connector && selected && nodeSides.map((side) => (
         <Button key={side} type="button" variant="outline" size="icon-sm" data-side={side} className="node-insert nodrag nopan"
-          aria-label={'Add connected node ' + side + ' of ' + data.text} title="Drag out a connector or click to add a box"
+          aria-label={'Add connected node ' + side + ' of ' + data.text} aria-keyshortcuts="Shift+Enter"
+          title="Drag to connect boxes. Click to add a box."
           onPointerDown={(event) => data.connector?.start(event, data.id, side)}
           onPointerMove={(event) => data.connector?.move(event)} onPointerUp={(event) => data.connector?.end(event)}
           onPointerCancel={(event) => data.connector?.cancel(event)} onLostPointerCapture={(event) => data.connector?.cancel(event)}
@@ -134,9 +140,8 @@ const nodeTypes = { system: SystemNode };
 
 type RoutedEdge = Edge<{ points: Point[] }, 'routed'>;
 
-function DiagramWire({ id, data, style, markerEnd, label }: EdgeProps<RoutedEdge>) {
-  if (!data) return null;
-  const points = data.points.filter((point, index, path) => index === 0 || point.x !== path[index - 1].x || point.y !== path[index - 1].y);
+function wireShape(route: Point[]) {
+  const points = route.filter((point, index, path) => index === 0 || point.x !== path[index - 1].x || point.y !== path[index - 1].y);
   const distance = (a: Point, b: Point) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
   const step = (a: Point, b: Point, amount: number) => `${a.x + Math.sign(b.x - a.x) * amount} ${a.y + Math.sign(b.y - a.y) * amount}`;
   let path = `M ${points[0].x} ${points[0].y}`;
@@ -156,7 +161,12 @@ function DiagramWire({ id, data, style, markerEnd, label }: EdgeProps<RoutedEdge
     const radius = after ? Math.min(12, segment / 2, distance(corner, after) / 2) : 0;
     path += after ? ` L ${step(corner, before, radius)} Q ${corner.x} ${corner.y} ${step(corner, after, radius)}` : ` L ${corner.x} ${corner.y}`;
   }
-  return <BaseEdge id={id} path={path} style={style} markerEnd={markerEnd} label={label} labelX={labelX} labelY={labelY} />;
+  return { path, labelX, labelY };
+}
+
+function DiagramWire({ id, data, style, markerEnd, label, interactionWidth }: EdgeProps<RoutedEdge>) {
+  if (!data) return null;
+  return <BaseEdge id={id} {...wireShape(data.points)} style={style} markerEnd={markerEnd} label={label} interactionWidth={interactionWidth} />;
 }
 const edgeTypes = { routed: DiagramWire };
 
@@ -219,6 +229,7 @@ type GraphProps = {
   editing?: {
     base: string; saving: boolean; save: (change: NodeUpdate) => Promise<string | null>;
     move: (change: NodeMove) => Promise<string | null>;
+    connector: (base: string, change: ConnectorChange) => Promise<string | null>;
     canUndo: boolean; canRedo: boolean; restore: (direction: 'undo' | 'redo') => Promise<boolean>;
   };
 };
@@ -235,6 +246,9 @@ function Graph({ id, current, visible, showChanges, selected, onSelect, editing 
   const [draft, setDraft] = useState<Draft | null>(null);
   const draftLabel = useRef('');
   const [wire, setWire] = useState<Wire | null>(null);
+  const [notice, setNotice] = useState('');
+  const [edgeLabel, setEdgeLabel] = useState<EdgeLabelDraft | null>(null);
+  const [edgeAnchor, setEdgeAnchor] = useState<Point | null>(null);
   const pull = useRef<Pull | null>(null);
   const wireFrame = useRef<number | null>(null);
   const [dragging, setDragging] = useState<{ id: string; position: Point } | null>(null);
@@ -267,6 +281,11 @@ function Graph({ id, current, visible, showChanges, selected, onSelect, editing 
   useLayoutEffect(() => () => {
     if (wireFrame.current !== null) cancelAnimationFrame(wireFrame.current);
   }, []);
+  useLayoutEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(''), 3200);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   const fitViewport = useCallback(() => {
     const inset = compact ? 66 : 56;
@@ -294,6 +313,7 @@ function Graph({ id, current, visible, showChanges, selected, onSelect, editing 
 
   function startDraft(location: Point, connection?: Connection) {
     if (!editing || editing.saving || draft) return;
+    setNotice('');
     draftLabel.current = '';
     setDraft({ location, connection, base: editing.base, label: '', kind: kinds[0] });
     reveal(location);
@@ -324,31 +344,98 @@ function Graph({ id, current, visible, showChanges, selected, onSelect, editing 
     event.stopPropagation();
     event.currentTarget.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
-    pull.current = { anchor, side, pointer: event.pointerId, start: { x: event.clientX, y: event.clientY }, moved: false };
+    setNotice('');
+    setWire(null);
+    const screen = { x: event.clientX, y: event.clientY };
+    pull.current = { anchor, side, base: editing.base, pointer: event.pointerId, start: screen, screen, moved: false };
+  }
+
+  function targetAt(screen: Point, point: Point, anchor: string, side: NodeSide): WireTarget | undefined {
+    const element = container.current?.ownerDocument.elementFromPoint(screen.x, screen.y)?.closest('.react-flow__node');
+    const hit = element && container.current?.contains(element) ? element.getAttribute('data-id') : null;
+    const magnet = 7 / getViewport().zoom;
+    const target = hit ? locations.get(hit) : undefined;
+    const match = hit && target ? [hit, target] as const : [...locations].reverse().find(([, box]) =>
+      point.x >= box.x - magnet && point.x <= box.x + nodeWidth + magnet && point.y >= box.y - magnet && point.y <= box.y + nodeHeight + magnet);
+    if (!match) return;
+    const [id, location] = match;
+    const distances = { left: Math.abs(point.x - location.x), right: Math.abs(point.x - location.x - nodeWidth),
+      top: Math.abs(point.y - location.y), bottom: Math.abs(point.y - location.y - nodeHeight) };
+    const nearest = nodeSides.reduce((best, candidate) => distances[candidate] < distances[best] ? candidate : best, opposite[side]);
+    const targetSide = distances[nearest] <= 28 ? nearest : opposite[side];
+    return { id, side: targetSide, location, issue: connectorProblem(visible, anchor, id) };
+  }
+
+  function canvasHit(screen: Point) {
+    const bounds = container.current?.getBoundingClientRect();
+    if (!bounds || screen.x < bounds.left || screen.x >= bounds.right || screen.y < bounds.top || screen.y >= bounds.bottom) return;
+    const element = container.current?.ownerDocument.elementFromPoint(screen.x, screen.y);
+    return element && container.current?.contains(element) && !element.closest('.canvas-dock, .edge-tools, a') ? bounds : undefined;
+  }
+
+  function trackPull() {
+    wireFrame.current = null;
+    const active = pull.current;
+    if (!active?.moved) return;
+    const { anchor, side, base, screen } = active;
+    const end = screenToFlowPosition(screen);
+    const bounds = canvasHit(screen);
+    const target = bounds ? targetAt(screen, end, anchor, side) : undefined;
+    setWire({ anchor, side, base, end, target });
+    if (!bounds || target) return;
+    const pan = (point: number, start: number, end: number) => Math.max(0, 32 - (point - start)) * .24 - Math.max(0, 32 - (end - point)) * .24;
+    const dx = pan(screen.x, bounds.left, bounds.right);
+    const dy = pan(screen.y, bounds.top, bounds.bottom);
+    if (dx || dy) {
+      const { x, y, zoom } = getViewport();
+      void setViewport({ x: x + dx, y: y + dy, zoom });
+      wireFrame.current = requestAnimationFrame(trackPull);
+    }
   }
 
   function movePull(event: ConnectorEvent) {
     const active = pull.current;
     if (!active || active.pointer !== event.pointerId) return;
     const screen = { x: event.clientX, y: event.clientY };
+    active.screen = screen;
     active.moved ||= Math.hypot(screen.x - active.start.x, screen.y - active.start.y) >= 6;
     if (!active.moved) return;
-    if (wireFrame.current !== null) cancelAnimationFrame(wireFrame.current);
-    wireFrame.current = requestAnimationFrame(() => {
-      wireFrame.current = null;
-      setWire({ anchor: active.anchor, side: active.side, end: screenToFlowPosition(screen) });
-    });
+    if (wireFrame.current === null) wireFrame.current = requestAnimationFrame(trackPull);
+  }
+
+  async function connectExisting(connection: Connection & { base: string }, target: WireTarget) {
+    if (!editing || editing.saving) return;
+    if (target.issue) { setNotice(target.issue); return; }
+    const saved = await editing.connector(connection.base, { operation: 'add', from: connection.anchor, to: target.id,
+      ports: { from: connection.side, to: target.side } });
+    if (saved) selectConnector(saved);
   }
 
   function endPull(event: ConnectorEvent) {
     const active = pull.current;
     if (!active || active.pointer !== event.pointerId) return;
-    const { clientX: x, clientY: y } = event;
-    const bounds = container.current?.getBoundingClientRect();
+    const screen = { x: event.clientX, y: event.clientY };
     stopPull();
-    if (bounds && x >= bounds.left && x < bounds.right && y >= bounds.top && y < bounds.bottom) {
-      addConnected(active.anchor, active.side, active.moved ? screenToFlowPosition({ x, y }) : undefined);
-    }
+    if (!canvasHit(screen)) return;
+    if (!active.moved) { addConnected(active.anchor, active.side); return; }
+    const point = screenToFlowPosition(screen);
+    const target = targetAt(screen, point, active.anchor, active.side);
+    if (target) void connectExisting(active, target);
+    else addConnected(active.anchor, active.side, point);
+  }
+
+  function keyboardConnection(connection: Connection & { base: string }, step: number, current?: string) {
+    const source = locations.get(connection.anchor);
+    if (!source) return;
+    const choices = [...locations].filter(([target]) => !connectorProblem(visible, connection.anchor, target));
+    choices.sort((a, b) => Math.hypot(a[1].x - source.x, a[1].y - source.y) - Math.hypot(b[1].x - source.x, b[1].y - source.y));
+    if (!choices.length) { setNotice('Add another box or start from a different box.'); return; }
+    const index = choices.findIndex(([target]) => target === current);
+    const [id, location] = choices[(index + step + choices.length) % choices.length];
+    const side = opposite[connection.side];
+    setNotice('');
+    setWire({ ...connection, end: diagramPort(location, side), target: { id, side, location, issue: null }, keyboard: true });
+    reveal(location);
   }
 
   function addFree(screen?: Point) {
@@ -397,6 +484,30 @@ function Graph({ id, current, visible, showChanges, selected, onSelect, editing 
     else cancel();
   }
 
+  function selectConnector(id: string, point?: Point) {
+    setEdgeAnchor(point ?? null);
+    setNotice('');
+    onSelect(id);
+  }
+
+  async function removeConnector(id: string) {
+    if (!editing || editing.saving) return;
+    const saved = await editing.connector(editing.base, { operation: 'remove', edge: id });
+    if (saved) { onSelect(null); container.current?.focus({ preventScroll: true }); }
+  }
+
+  function editConnectorLabel(id: string) {
+    const edge = visible.edges.find((edge) => edge.id === id);
+    if (!editing || editing.saving || !edge) return;
+    setEdgeLabel({ id, base: editing.base, label: edge.label ?? '' });
+  }
+
+  async function saveConnectorLabel() {
+    if (!edgeLabel || !editing || editing.saving) return;
+    const saved = await editing.connector(edgeLabel.base, { operation: 'label', edge: edgeLabel.id, label: edgeLabel.label });
+    if (saved) { setEdgeLabel(null); container.current?.focus({ preventScroll: true }); }
+  }
+
   async function savePosition(id: string, position: Point, base: string) {
     if (!editing) return;
     const preserve = visible.nodes.flatMap((node) => {
@@ -414,7 +525,7 @@ function Graph({ id, current, visible, showChanges, selected, onSelect, editing 
     ...(link ? { meta: { athenaPlacement: link } } : {}) } as DiagramNode] : visible.nodes, [visible.nodes, draftKind, link, draftId]);
   const edges = useMemo<Edge[]>(() => {
     const elements = new Map(liveNodes.map((node) => [node.id, node]));
-    const liveEdges = link && locations.has(link.anchor) ? [...visible.edges, { id: draftId + '-edge', from: link.anchor, to: draftId }] : visible.edges;
+    const liveEdges: Diagram['edges'] = link && locations.has(link.anchor) ? [...visible.edges, { id: draftId + '-edge', from: link.anchor, to: draftId }] : visible.edges;
     const routed = new Map<string, Set<string>>();
     return liveEdges.map((edge) => {
       const from = locations.get(edge.from)!;
@@ -424,7 +535,7 @@ function Graph({ id, current, visible, showChanges, selected, onSelect, editing 
           (to.y >= from.y ? ['bottom', 'top'] : ['top', 'bottom']);
       const reverse = edge.from !== edge.to && routed.get(edge.to)?.has(edge.from);
       const hint = elements.get(edge.to)?.meta?.athenaPlacement;
-      let [sourceHandle, targetHandle]: [NodeSide, NodeSide] = reverse ?
+      let [sourceHandle, targetHandle]: [NodeSide, NodeSide] = edge.athenaPorts ? [edge.athenaPorts.from, edge.athenaPorts.to] : reverse ?
         (inferred[0] === 'left' || inferred[0] === 'right' ? ['bottom', 'bottom'] : ['left', 'left']) :
         hint?.anchor === edge.from ? [hint.side, inferred[1] === hint.side ? hint.side : opposite[hint.side]] : inferred;
       if (!routed.has(edge.from)) routed.set(edge.from, new Set());
@@ -435,10 +546,10 @@ function Graph({ id, current, visible, showChanges, selected, onSelect, editing 
       const preview = edge.to === draftId;
       const color = preview || focused || changed ? '#315bd6' : added ? '#17834a' : '#657184';
       const obstructions = [...locations].filter(([id]) => id !== edge.from && id !== edge.to).map(([, point]) => point);
-      let path = routeDiagramWire(from, sourceHandle, to, targetHandle, obstructions, reverse ? 26 : 18);
+      let path = routeDiagramWire(from, sourceHandle, to, targetHandle, obstructions, reverse ? 26 : 18, reverse && !!edge.athenaPorts);
       if (!path) {
         for (const side of nodeSides) {
-          const source = hint?.anchor === edge.from ? hint.side : side;
+          const source = edge.athenaPorts?.from ?? (hint?.anchor === edge.from ? hint.side : side);
           path = routeDiagramWire(from, source, to, side, obstructions);
           if (path) { sourceHandle = source; targetHandle = side; break; }
         }
@@ -446,14 +557,14 @@ function Graph({ id, current, visible, showChanges, selected, onSelect, editing 
       return {
         id: edge.id, source: edge.from, target: edge.to, sourceHandle, targetHandle,
         ...(path ? { type: 'routed', data: { points: path } } : { type: 'smoothstep', pathOptions: { borderRadius: 14, offset: reverse ? 28 : 18 } }),
-        label: focused ? edge.label : undefined,
+        label: focused && !edgeLabel ? edge.label : undefined, interactionWidth: 22,
         style: { stroke: color, strokeWidth: preview || focused ? 2.4 : 1.65, strokeDasharray: added ? '8 5' : undefined },
         markerEnd: { type: MarkerType.ArrowClosed, color, width: 15, height: 15 },
         selectable: !preview, focusable: !preview,
         ariaLabel: (elements.get(edge.from)?.text ?? edge.from) + ' to ' + (elements.get(edge.to)?.text ?? edge.to) + (edge.label ? ', ' + edge.label : ''),
       };
     });
-  }, [changes, draftId, link, liveNodes, locations, selected, visible.edges]);
+  }, [changes, draftId, edgeLabel?.id, link, liveNodes, locations, selected, visible.edges]);
 
   const nodes: GraphNode[] = liveNodes.map((node) => ({
     id: node.id, type: 'system', position: locations.get(node.id)!, width: nodeWidth, height: nodeHeight,
@@ -462,6 +573,7 @@ function Graph({ id, current, visible, showChanges, selected, onSelect, editing 
     data: {
       ...node, change: changes?.nodes.added.some(({ id }) => id === node.id) ? 'added' :
         changes?.nodes.changed.some(({ id }) => id === node.id) ? 'changed' : '',
+      drop: wire?.target?.id === node.id ? { side: wire.target.side, blocked: !!wire.target.issue } : undefined,
       edit: draft && editing && (draft.node ?? draftId) === node.id ? {
         initial: draft.label, saving: editing.saving, kinds: draft.node ? [] : kinds,
         setKind: (kind) => setDraft((active) => active ? { ...active, kind } : null),
@@ -478,14 +590,61 @@ function Graph({ id, current, visible, showChanges, selected, onSelect, editing 
     },
   }));
   const wireStart = wire ? locations.get(wire.anchor) : undefined;
+  const snap = wire?.target && !wire.target.issue ? wire.target : undefined;
+  const wireEnd = snap ? diagramPort(snap.location, snap.side) : wire?.end;
+  const wirePreview = wire && wireStart && snap ? routeDiagramWire(wireStart, wire.side, snap.location, snap.side,
+    [...locations].filter(([id]) => id !== wire.anchor && id !== snap.id).map(([, point]) => point),
+    18, visible.edges.some((edge) => edge.from === snap.id && edge.to === wire.anchor)) : undefined;
+  const targetTitle = wire?.keyboard && liveNodes.find((node) => node.id === wire.target?.id)?.text;
+  const wireCaption = wire?.target?.issue || notice || (wire?.keyboard ? `${targetTitle || 'Choose a box'} · Arrow keys to choose · Enter to connect` :
+    wire?.target ? 'Release to connect' : wire ? 'Drop on a box to connect, or on the canvas to add one' : '');
+  const selectedEdge = visible.edges.find((edge) => edge.id === selected);
+  const toolEdge = selectedEdge && editing && !draft && !wire ? selectedEdge : undefined;
+  const edgePoint = (() => {
+    if (!toolEdge) return;
+    if (edgeAnchor) return edgeAnchor;
+    const route = edges.find((edge) => edge.id === toolEdge.id)?.data?.points as Point[] | undefined;
+    if (route) { const { labelX: x, labelY: y } = wireShape(route); return { x, y }; }
+    const a = locations.get(toolEdge.from)!;
+    const b = locations.get(toolEdge.to)!;
+    return { x: (a.x + b.x + nodeWidth) / 2, y: (a.y + b.y + nodeHeight) / 2 };
+  })();
 
   return (
     <div className="diagram-canvas" id={id} aria-label="Diagram canvas" ref={container} tabIndex={0} data-editable={!!editing} data-pulling={!!wire}
       onKeyDownCapture={(event) => {
-        if (pull.current && event.key === 'Escape') { event.preventDefault(); stopPull(); return; }
-        if (!editing || draft || dragging || event.altKey || event.repeat ||
-            (event.target instanceof Element && event.target.closest('button, input, textarea'))) return;
+        if (pull.current && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); stopPull(); return; }
+        if (wire?.keyboard) {
+          const arrows = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'];
+          if (event.key === 'Tab') { setWire(null); return; }
+          if (event.key !== 'Escape' && event.key !== 'Enter' && !arrows.includes(event.key)) return;
+          event.preventDefault(); event.stopPropagation();
+          if (event.key === 'Escape') setWire(null);
+          else if (event.key === 'Enter' && wire.target && !event.repeat) { setWire(null); void connectExisting(wire, wire.target); }
+          else if (arrows.includes(event.key)) keyboardConnection(wire, arrows.indexOf(event.key) < 2 ? 1 : -1, wire.target?.id);
+          return;
+        }
+        if (!editing || draft || dragging || edgeLabel || event.altKey || event.repeat) return;
+        const element = event.target instanceof Element ? event.target : null;
         const modifier = event.ctrlKey || event.metaKey;
+        const key = event.key.toLowerCase();
+        const handle = element?.closest<HTMLButtonElement>('.node-insert');
+        const nodeId = element?.closest('.react-flow__node')?.getAttribute('data-id') ?? selected;
+        if (!modifier && !editing.saving && nodeId && locations.has(nodeId) &&
+            (handle ? event.shiftKey && event.key === 'Enter' : key === 'c' && !element?.closest('button, input, textarea, [contenteditable]'))) {
+          event.preventDefault(); event.stopPropagation();
+          const side = (handle?.dataset.side as NodeSide | undefined) ?? (visible.direction === 'TB' ? 'bottom' : 'right');
+          keyboardConnection({ anchor: nodeId, side, base: editing.base }, 1);
+          return;
+        }
+        if (element?.closest('button, input, textarea, [contenteditable]')) return;
+        if (!modifier && selectedEdge && ['Delete', 'Backspace', 'Enter', 'Escape'].includes(event.key)) {
+          event.preventDefault(); event.stopPropagation();
+          if (event.key === 'Enter') editConnectorLabel(selectedEdge.id);
+          else if (event.key === 'Escape') onSelect(null);
+          else void removeConnector(selectedEdge.id);
+          return;
+        }
         if (modifier && (event.key.toLowerCase() === 'z' || event.key.toLowerCase() === 'y')) {
           event.preventDefault();
           const redo = event.shiftKey || event.key.toLowerCase() === 'y';
@@ -529,28 +688,61 @@ function Graph({ id, current, visible, showChanges, selected, onSelect, editing 
           setDragging({ id: node.id, position: node.position });
           void savePosition(node.id, node.position, active.base);
         }}
-        onNodeClick={(_, node) => { if (!draft) onSelect(node.id); else if ((draft.node ?? draftId) !== node.id) finishDraft(); }}
+        onNodeClick={(_, node) => {
+          if (wire?.keyboard) {
+            const issue = connectorProblem(visible, wire.anchor, node.id);
+            if (issue) { setNotice(issue); return; }
+            setWire(null);
+            void connectExisting(wire, { id: node.id, location: node.position, side: opposite[wire.side], issue: null });
+          } else if (!draft) { setEdgeLabel(null); setNotice(''); onSelect(node.id); }
+          else if ((draft.node ?? draftId) !== node.id) finishDraft();
+        }}
         onNodeDoubleClick={(_, node) => rename(node)}
-        onEdgeClick={(_, edge) => { if (!draft) onSelect(edge.id); }}
+        onEdgeClick={(event, edge) => {
+          if (draft || wire) return;
+          if (edgeLabel?.id !== edge.id) setEdgeLabel(null);
+          selectConnector(edge.id, screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+          if (event.detail === 2) editConnectorLabel(edge.id);
+        }}
         onNodesChange={(changes) => {
           const selection = changes.find((change) => change.type === 'select' && change.selected);
-          if (!draft && selection?.type === 'select') onSelect(selection.id);
+          if (!draft && !wire && selection?.type === 'select') onSelect(selection.id);
         }}
         onEdgesChange={(changes) => {
           const selection = changes.find((change) => change.type === 'select' && change.selected);
-          if (!draft && selection?.type === 'select') onSelect(selection.id);
+          if (!draft && !wire && selection?.type === 'select') selectConnector(selection.id);
         }}
         onPaneClick={(event) => {
           if (draft) { finishDraft(); return; }
+          if (wire?.keyboard) { setWire(null); return; }
+          setEdgeLabel(null);
+          setNotice('');
           onSelect(null);
           if (event.detail === 2) addFree({ x: event.clientX, y: event.clientY });
         }}>
         <Background variant={BackgroundVariant.Dots} gap={20} size={1.35} color="#aeb9cf" />
-        {wire && wireStart && <ViewportPortal><svg className="connector-wire" width="1" height="1" aria-hidden="true">
-          <path d={wirePath(diagramPort(wireStart, wire.side), wire.end, wire.side)} />
-          <circle cx={wire.end.x} cy={wire.end.y} r="4" />
+        {wire && wireStart && wireEnd && <ViewportPortal><svg className="connector-wire" data-blocked={!!wire.target?.issue} width="1" height="1" aria-hidden="true">
+          <path d={wirePreview ? wireShape(wirePreview).path : wirePath(diagramPort(wireStart, wire.side), wireEnd, wire.side, snap?.side)} />
+          <circle cx={wireEnd.x} cy={wireEnd.y} r="4" />
         </svg></ViewportPortal>}
+        {edgePoint && toolEdge && editing && <ViewportPortal>
+          <div className="edge-tools nodrag nopan nowheel" role="group" aria-label="Connector actions"
+            style={{ left: edgePoint.x, top: edgePoint.y, transform: `translate(-50%, calc(-100% - ${10 / zoom}px)) scale(${1 / zoom})` }}
+            onClick={(event) => event.stopPropagation()}>
+            {edgeLabel?.id === toolEdge.id ? <form onSubmit={(event) => { event.preventDefault(); void saveConnectorLabel(); }}>
+              <Input autoFocus aria-label="Connector label" placeholder="Connector label" value={edgeLabel.label} maxLength={300} readOnly={editing.saving}
+                onChange={(event) => setEdgeLabel({ ...edgeLabel, label: event.target.value })} onKeyDown={(event) => {
+                  if (event.key === 'Escape') { event.stopPropagation(); setEdgeLabel(null); container.current?.focus({ preventScroll: true }); }
+                }} />
+              <Button type="submit" size="icon-sm" variant="ghost" disabled={editing.saving} aria-label="Save connector label"><Check /></Button>
+            </form> : <>
+              <Button type="button" size="sm" variant="ghost" disabled={editing.saving} onClick={() => editConnectorLabel(toolEdge.id)}><Pencil />Label</Button>
+              <Button type="button" size="icon-sm" variant="ghost" disabled={editing.saving} aria-label="Remove connector" title="Remove connector (Delete)" onClick={() => void removeConnector(toolEdge.id)}><Trash2 /></Button>
+            </>}
+          </div>
+        </ViewportPortal>}
       </ReactFlow>
+      {wireCaption && <div className="connector-caption" data-blocked={!!(wire?.target?.issue || notice)} role="status">{wireCaption}</div>}
       {editing && !liveNodes.length && <Button variant="outline" className="canvas-first-node" onClick={() => addFree()}><Plus />Add first box</Button>}
       <div className="canvas-dock" aria-label="Canvas tools">
         {editing && <>

@@ -28,9 +28,14 @@ export function nearestBoxPosition(target: Point, occupied: Iterable<Point>): Po
 }
 
 /** Route along open horizontal or vertical channels, with room at both ports for the arrow. */
-export function routeDiagramWire(from: Point, fromSide: NodeSide, to: Point, toSide: NodeSide, boxes: readonly Point[], lead = 18) {
+export function routeDiagramWire(from: Point, fromSide: NodeSide, to: Point, toSide: NodeSide, boxes: readonly Point[], lead = 18, separate = false) {
   const begin = diagramPort(from, fromSide);
   const end = diagramPort(to, toSide);
+  const axis = sides[fromSide].x ? 'x' : 'y';
+  if (sides[fromSide][axis] === -sides[toSide][axis]) {
+    const distance = (end[axis] - begin[axis]) * sides[fromSide][axis];
+    if (distance > 0) lead = Math.min(lead, Math.max(7, distance / 2));
+  }
   const extend = (point: Point, side: NodeSide) => ({ x: point.x + sides[side].x * lead, y: point.y + sides[side].y * lead });
   const a = extend(begin, fromSide);
   const b = extend(end, toSide);
@@ -60,6 +65,16 @@ export function routeDiagramWire(from: Point, fromSide: NodeSide, to: Point, toS
     }
     if (length < distance) { distance = length; result = [begin, ...path, end]; }
   }
+  if (separate) {
+    if (axis === 'x') {
+      consider(yLane(Math.max(begin.y, end.y) + 26));
+      consider(yLane(Math.min(begin.y, end.y) - 26));
+    } else {
+      consider(xLane(Math.max(begin.x, end.x) + 26));
+      consider(xLane(Math.min(begin.x, end.x) - 26));
+    }
+    if (result) return result;
+  }
   for (const choice of [xLane((a.x + b.x) / 2), yLane((a.y + b.y) / 2), [{ x: a.x, y: b.y }], [{ x: b.x, y: a.y }]]) consider(choice);
   if (!result) for (const { left, right, top, bottom } of insideRoute) {
     for (const lane of [xLane(left - padding), xLane(right + padding), yLane(top - padding), yLane(bottom + padding)]) consider(lane);
@@ -72,8 +87,9 @@ export function diagramRanks(model: Diagram): string[][] {
   const ids = model.nodes.filter(({ meta }) => !meta?.athenaPlacement).map(({ id }) => id);
   const following = new Map(ids.map((id) => [id, [] as string[]]));
   const hasIncoming = new Set<string>();
-  for (const { from, to } of model.edges) {
-    if (from === to || !following.has(from) || !following.has(to)) continue;
+  for (const { from, to, athenaPorts } of model.edges) {
+    // A connection drawn between laid-out boxes keeps their current ranks.
+    if (athenaPorts || from === to || !following.has(from) || !following.has(to)) continue;
     following.get(from)!.push(to);
     hasIncoming.add(to);
   }

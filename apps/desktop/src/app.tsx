@@ -101,7 +101,7 @@ export function App() {
     if (id) { setProposalId(id); setVersion('current'); setSelected(null); }
   }
 
-  async function saveDiagram(action: Extract<Action, { type: 'edit-node' | 'move-node' }>) {
+  async function saveDiagram(action: Extract<Action, { type: 'edit-node' | 'move-node' | 'edit-connector' }>) {
     if (!diagram) return null;
     const before = diagram;
     const result = await perform(action);
@@ -165,6 +165,7 @@ export function App() {
                       base: diagram.hash, saving: busy,
                       save: (change) => saveDiagram({ type: 'edit-node', target: diagram.id, ...change }),
                       move: (change) => saveDiagram({ type: 'move-node', target: diagram.id, ...change }),
+                      connector: (base, change) => saveDiagram({ type: 'edit-connector', target: diagram.id, base, change }),
                       canUndo: !!history?.past.length, canRedo: !!history?.future.length, restore: restoreDiagram,
                     } : undefined} />
                 </> : <div className="workspace-start"><h1>No diagram available</h1><p>Open a valid Markdown diagram from the project.</p></div>}

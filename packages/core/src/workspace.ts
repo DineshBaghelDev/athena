@@ -60,7 +60,8 @@ const diagramNode = z.looseObject({
     athenaPlacement: z.object({ anchor: elementId, side: z.enum(nodeSides) }).optional(),
   }).optional(),
 });
-const diagramEdge = z.looseObject({ id: elementId, from: elementId, to: elementId, label: z.string().optional() });
+export const connectorPorts = z.object({ from: z.enum(nodeSides), to: z.enum(nodeSides) });
+const diagramEdge = z.looseObject({ id: elementId, from: elementId, to: elementId, label: z.string().optional(), athenaPorts: connectorPorts.optional() });
 const diagramSchema = z.looseObject({
   version: z.literal(1), kind: z.enum(['architecture', 'flowchart', 'mindmap', 'state']),
   direction: z.enum(['TB', 'LR', 'radial']).default('LR'),
@@ -161,27 +162,51 @@ type DiagramNodeEdit =
   | { index: number; text: string }
   | { node: DiagramNode; edge?: Diagram['edges'][number]; position?: { x: number; y: number } };
 
-export function editDiagramNode(text: string, change: DiagramNodeEdit) {
+type DiagramYaml = ReturnType<typeof parseDocument>;
+
+function updateDiagramBlock(text: string, mutate: (yaml: DiagramYaml) => void) {
   const span = diagramSpan(text);
   const yaml = parseDocument(span.raw);
   if (yaml.errors.length) throw new Error('Invalid diagram model');
-  if ('index' in change) {
-    const label = yaml.getIn(['nodes', change.index, 'text'], true);
-    if (!isScalar(label)) throw new Error('Could not locate the node label');
-    label.value = change.text;
-  } else {
-    function append(key: string, entry: unknown) {
-      const sequence = yaml.get(key, true);
-      if (isSeq(sequence)) sequence.add(yaml.createNode(entry));
-      else yaml.set(key, [entry]);
-    }
-    append('nodes', change.node);
-    if (change.edge) append('edges', change.edge);
-    if (change.position) append('overrides', { id: change.node.id, pinned: true, ...change.position });
-  }
+  mutate(yaml);
   diagramSchema.parse(yaml.toJS());
   const model = yaml.toString({ lineWidth: 0 }).trimEnd().replace(/\n/g, span.eol);
   return text.slice(0, span.begin) + model + text.slice(span.begin + span.raw.length);
+}
+
+function appendDiagramEntry(yaml: DiagramYaml, key: string, entry: unknown) {
+  const sequence = yaml.get(key, true);
+  if (isSeq(sequence)) sequence.add(yaml.createNode(entry));
+  else yaml.set(key, [entry]);
+}
+
+export function editDiagramNode(text: string, change: DiagramNodeEdit) {
+  return updateDiagramBlock(text, (yaml) => {
+    if ('index' in change) {
+      const label = yaml.getIn(['nodes', change.index, 'text'], true);
+      if (!isScalar(label)) throw new Error('Could not locate the node label');
+      label.value = change.text;
+      return;
+    }
+    appendDiagramEntry(yaml, 'nodes', change.node);
+    if (change.edge) appendDiagramEntry(yaml, 'edges', change.edge);
+    if (change.position) appendDiagramEntry(yaml, 'overrides', { id: change.node.id, pinned: true, ...change.position });
+  });
+}
+
+type DiagramConnectorEdit = { add: Diagram['edges'][number] } | { index: number; label?: string };
+
+export function editDiagramConnector(text: string, change: DiagramConnectorEdit) {
+  return updateDiagramBlock(text, (yaml) => {
+    if ('add' in change) { appendDiagramEntry(yaml, 'edges', change.add); return; }
+    const path = ['edges', change.index];
+    if (change.label === undefined) { yaml.deleteIn(path); return; }
+    const labelPath = [...path, 'label'];
+    const label = yaml.getIn(labelPath, true);
+    if (!change.label) yaml.deleteIn(labelPath);
+    else if (isScalar(label)) label.value = change.label;
+    else yaml.setIn(labelPath, change.label);
+  });
 }
 
 export function setNodePositions(text: string, positions: { id: string; x: number; y: number }[]) {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { appendFrontmatterLinks, appendMarkdown, checkSchema, diagramDiff, diagramNodeKinds, docId, editDiagramNode, editFields, elementId, hashValue, makeMarkdown, nodeSides, readDiagram, readDocument, replaceDiagram, setDiagramModel, setNodePositions, stages, type Source, type Task, type TaskStage, type Workspace } from './workspace.ts';
+import { appendFrontmatterLinks, appendMarkdown, checkSchema, connectorPorts, diagramDiff, diagramNodeKinds, docId, editDiagramConnector, editDiagramNode, editFields, elementId, hashValue, makeMarkdown, nodeSides, readDiagram, readDocument, replaceDiagram, setDiagramModel, setNodePositions, stages, type Diagram, type Source, type Task, type TaskStage, type Workspace } from './workspace.ts';
 
 export const actorName = z.string().trim().min(1).max(80).regex(/^[^\p{C}]+$/u);
 const titleText = z.string().trim().min(1).max(150);
@@ -25,6 +25,11 @@ export const actionSchema = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('move-node'), ...diagramKey, node: elementId, x: coordinate, y: coordinate,
     preserve: z.array(z.object({ id: elementId, x: coordinate, y: coordinate })).max(1000).optional() }),
+  z.object({ type: z.literal('edit-connector'), ...diagramKey, change: z.discriminatedUnion('operation', [
+    z.object({ operation: z.literal('add'), from: elementId, to: elementId, ports: connectorPorts }),
+    z.object({ operation: z.literal('label'), edge: elementId, label: z.string().trim().max(300) }),
+    z.object({ operation: z.literal('remove'), edge: elementId }),
+  ]) }),
   z.object({ type: z.literal('restore-diagram'), ...diagramKey, text: z.string().min(1).max(300_000) }),
   z.object({
     type: z.literal('propose'), target: docId, base: hashValue, title: titleText, summary: noteText, task: docId.optional(),
@@ -126,7 +131,14 @@ function checkActor(workspace: Workspace, action: Action, actor: Actor) {
   if (actor.kind === 'human') return;
   requireThat(workspace.settings.write_policy?.mode !== 'read-only', 'policy_denied', 'This workspace is read-only for agents.');
   requireThat(!['approve', 'request-changes', 'verify', 'ready', 'move-task'].includes(action.type), 'policy_denied', 'This decision belongs to a human reviewer.');
-  requireThat(!['edit-node', 'move-node', 'restore-diagram'].includes(action.type), 'proposal_required', 'Agents submit diagram edits through proposals.');
+  requireThat(!['edit-node', 'move-node', 'edit-connector', 'restore-diagram'].includes(action.type), 'proposal_required', 'Agents submit diagram edits through proposals.');
+}
+
+export function connectorProblem(diagram: Diagram, from: string, to: string) {
+  if (from === to) return 'Choose a different box.';
+  if (![from, to].every((id) => diagram.nodes.some((node) => node.id === id))) return 'A box in this connection no longer exists.';
+  if (diagram.edges.some((edge) => edge.from === from && edge.to === to)) return 'These boxes are already connected in this direction.';
+  return null;
 }
 
 function assertTaskMove(workspace: Workspace, task: Task, target: TaskStage, now: number) {
@@ -200,6 +212,26 @@ export function planAction(workspace: Workspace, input: unknown, actor: Actor, n
     requireThat(doc.id === diagram.id && doc.type === 'diagram', 'validation_failed', 'The history belongs to another diagram.');
     readDiagram(doc);
     return { id: diagram.id, edits: [set(diagram, replaceDiagram(diagram.text, doc.text))] };
+  }
+
+  if (action.type === 'edit-connector') {
+    const diagram = workspace.diagrams.find(({ id }) => id === action.target);
+    requireThat(diagram, 'not_found', 'The diagram could not be found.');
+    requireHash(diagram, action.base);
+    const change = action.change;
+    if (change.operation === 'add') {
+      const problem = connectorProblem(diagram.model, change.from, change.to);
+      requireThat(!problem, 'validation_failed', problem ?? 'The boxes could not be connected.');
+      const id = 'edge-' + nonce;
+      return { id, edits: [set(diagram, editDiagramConnector(diagram.text,
+        { add: { id, from: change.from, to: change.to, athenaPorts: change.ports } }))] };
+    }
+    const index = diagram.model.edges.findIndex(({ id }) => id === change.edge);
+    requireThat(index >= 0, 'not_found', 'The connector no longer exists.');
+    const label = change.operation === 'label' ? change.label : undefined;
+    const edits = label !== undefined && (diagram.model.edges[index].label ?? '') === label ? [] :
+      [set(diagram, editDiagramConnector(diagram.text, { index, label }))];
+    return { id: change.edge, edits };
   }
 
   if (action.type === 'edit-node') {

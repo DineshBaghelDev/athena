@@ -143,3 +143,49 @@ test('a drop stays near the pointer and a connector detours around an intervenin
   assert.ok(crossing.length);
   assert.ok(crossing.every(({ y }) => y < 0 || y > diagramBox.height));
 });
+
+test('drawing, labeling, and deleting a connector uses a single guarded diagram edit', () => {
+  const initial = fixture().diagrams[0];
+  const source = '\uFEFF' + initial.text.replace('direction: LR', 'direction: LR # keep layout').replace(/\r?\n/g, '\r\n');
+  const load = (text: string) => loadWorkspace(files.map((file) => file.path === initial.path
+    ? { ...file, text, hash: hash(text) } : file), 'connector', 'northstar');
+  const ws = load(source);
+  const action = { type: 'edit-connector', target: initial.id, base: hash(source),
+    change: { operation: 'add', from: 'events', to: 'api', ports: { from: 'left', to: 'right' } } };
+  const added = planAction(ws, action, human, Date.now(), 'reverse');
+  assert.equal(added.edits.length, 1);
+  const text = added.edits[0].text;
+  assert.match(text, /^\uFEFF---\r\n/);
+  assert.match(text, /direction: LR # keep layout\r\n/);
+  const updated = load(text);
+  const model = updated.diagrams[0].model;
+  assert.deepEqual(model.nodes, ws.diagrams[0].model.nodes);
+  assert.deepEqual(diagramRanks(model), diagramRanks(ws.diagrams[0].model));
+  assert.deepEqual(model.edges.at(-1), { id: added.id, from: 'events', to: 'api', athenaPorts: { from: 'left', to: 'right' } });
+
+  const change = (operation: unknown, base = text) => planAction(load(base),
+    { ...action, base: hash(base), change: operation }, human, Date.now(), 'update');
+  assert.throws(() => change(action.change), /already connected/);
+  assert.throws(() => change({ ...action.change, to: 'events' }), /different box/);
+  assert.throws(() => change({ ...action.change, to: 'missing' }), /no longer exists/);
+  assert.throws(() => planAction(updated, action, human, Date.now(), 'stale'), (error) => error instanceof WorkspaceError && error.code === 'stale_base');
+  assert.throws(() => planAction(ws, action, agent, Date.now(), 'agent'), (error) => error instanceof WorkspaceError && error.code === 'proposal_required');
+
+  const labeled = change({ operation: 'label', edge: added.id, label: 'Feedback' }).edits[0].text;
+  assert.equal(load(labeled).diagrams[0].model.edges.at(-1)?.label, 'Feedback');
+  const cleared = change({ operation: 'label', edge: added.id, label: ' ' }, labeled).edits[0].text;
+  assert.equal(load(cleared).diagrams[0].model.edges.at(-1)?.label, undefined);
+  const removed = change({ operation: 'remove', edge: added.id }, labeled).edits[0].text;
+  assert.deepEqual(load(removed).diagrams[0].model, ws.diagrams[0].model);
+  const restored = planAction(load(removed), { type: 'restore-diagram', target: initial.id, base: hash(removed), text: labeled }, human, Date.now(), 'undo');
+  assert.equal(restored.edits[0].text, labeled);
+});
+
+test('reciprocal connectors can use separate lanes even when both ports align', () => {
+  const a = { x: 0, y: 0 };
+  const b = { x: 275, y: 0 };
+  const outward = routeDiagramWire(a, 'right', b, 'left', []);
+  const returning = routeDiagramWire(b, 'left', a, 'right', [], 18, true);
+  assert.ok(outward?.every(({ y }) => y === diagramBox.height / 2));
+  assert.ok(returning?.some(({ y }) => y !== diagramBox.height / 2));
+});

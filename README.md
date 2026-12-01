@@ -13,13 +13,13 @@ pnpm dev
 
 Open [Athena](http://127.0.0.1:5173/). The first launch creates `.athena-workspaces/workspace` with one empty diagram. Decisions, diagrams, tasks, claims, and run reports live in that project's `.athena/` folder.
 
-1. Click **Add first box** and type its name. **Enter** saves and **Esc** cancels. Drag a **+** handle from a selected box to pull out its connector. Drop it, pick a box type, and type the label directly on the canvas. Click a **+** to add a connected box nearby.
+1. Click **Add first box** and type its name. **Enter** saves and **Esc** cancels. Drag a **+** handle from a selected box onto another box to connect them. Drop onto open canvas to create a connected box, or click **+** to create one nearby.
 2. Agent changes submitted through the CLI or MCP appear under **Needs review**. Compare **Current** and **Proposed**, then approve or request changes. Approval moves a linked task to **Ready**. Use **Jump to** to reopen a past review.
 3. Claim a task in Athena or through an agent tool and open **View context pack** for its acceptance criteria. Record the results of checks you ran. Passing all required checks moves the task to **Review**. **Verify and mark done** makes the final human decision.
 
 Drag cards to reorder a column or move between stages. The insertion line marks where the card will land. A drop into **Review** opens the run form, and approval and verification gates still apply. With the keyboard, focus a card, pick it up with **Space**, move with the arrow keys, and drop with **Space**. Use **Ctrl+K** or **⌘K** to find a task, diagram, document, or review.
 
-Drag existing boxes to move them. Double-click open canvas to add a standalone box, or double-click a box to rename it. The canvas makes room for additions and routes connectors around boxes where space allows. Use Undo and Redo for recent canvas edits. The browser reads external Markdown changes automatically.
+Drag existing boxes to move them. Double-click open canvas to add a standalone box, or double-click a box to rename it. The canvas makes room for new boxes and routes connectors around boxes where space allows. Select a connector to label or remove it. To connect by keyboard, select a box and press **C**, use the arrow keys to choose the destination, and press **Enter**. Use Undo and Redo for recent canvas edits. The browser reads external Markdown changes automatically.
 
 ## Connect the CLI and MCP
 
