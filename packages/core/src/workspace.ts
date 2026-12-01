@@ -1,5 +1,9 @@
 import { isMap, isNode, isScalar, isSeq, parse, parseDocument, stringify } from 'yaml';
 import { z } from 'zod';
+import { docId, elementId } from './identifiers.ts';
+import { layoutContext, readLayout, screenPlan, type LayoutDocument } from './layout.ts';
+
+export { docId, elementId } from './identifiers.ts';
 
 export const stages = ['draft', 'ready', 'doing', 'review', 'done'] as const;
 export type TaskStage = (typeof stages)[number];
@@ -7,18 +11,17 @@ export const stageLabels: Record<TaskStage, string> = {
   draft: 'Draft', ready: 'Ready', doing: 'In progress', review: 'Review', done: 'Done',
 };
 
-export const docId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/);
 export const hashValue = z.string().regex(/^sha256:[a-f0-9]{64}$/);
-export const elementId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
 export const nodeSides = ['left', 'right', 'top', 'bottom'] as const;
 export type NodeSide = (typeof nodeSides)[number];
-const docType = z.enum(['project', 'diagram', 'proposal', 'task', 'doc', 'run', 'settings']);
+const docType = z.enum(['project', 'diagram', 'layout', 'proposal', 'task', 'doc', 'run', 'settings']);
 const metadata = z.object({
   schema: z.literal(1),
   id: docId,
   title: z.string().trim().min(1).optional(),
   type: docType,
   status: z.string().optional(),
+  links: z.array(z.string()).default([]),
   protected: z.boolean().default(false),
 });
 
@@ -47,11 +50,13 @@ const proposalMetadata = z.object({
   author: z.string().min(1),
   status: z.enum(['open', 'accepted', 'rejected', 'partial', 'superseded']),
   targets: z.array(z.object({ file: z.string(), id: docId, base: hashValue.nullable(), delete: z.boolean().optional() })).min(1),
+  plan: screenPlan.default([]),
 });
 const settingsMetadata = z.object({
   write_policy: z.object({ mode: z.enum(['guarded', 'read-only', 'autopilot']) }).optional(),
   claims: z.object({ lease_minutes: z.number().int().positive().max(1440) }).optional(),
   task_rules: z.object({ require_scope: z.boolean().optional(), require_requirement_link: z.boolean().optional() }).optional(),
+  context_pack: z.object({ token_budget: z.number().int().positive().max(100_000).optional() }).optional(),
 });
 const diagramNode = z.looseObject({
   id: elementId, type: z.string().min(1), text: z.string().trim().min(1).max(300),
@@ -93,6 +98,7 @@ export type Proposal = z.infer<typeof proposalMetadata> & Document & {
   target: DiagramDocument | null;
   proposed: DiagramDocument | null;
   original: DiagramDocument | null;
+  screen?: { target: LayoutDocument; proposed: LayoutDocument | null; original: LayoutDocument | null };
   summary: string;
   feedback: string;
   issue: string | null;
@@ -101,7 +107,7 @@ export type Run = z.infer<typeof runMetadata> & Document;
 export type Diagnostic = { path: string; message: string };
 export type Workspace = {
   revision: string; directory: string;
-  project: Document; documents: Document[]; tasks: Task[]; diagrams: DiagramDocument[];
+  project: Document; documents: Document[]; tasks: Task[]; diagrams: DiagramDocument[]; layouts: LayoutDocument[];
   proposals: Proposal[]; runs: Run[]; diagnostics: Diagnostic[];
   settings: z.infer<typeof settingsMetadata>;
 };
@@ -118,6 +124,20 @@ export function readDocument(source: Source) {
   const fields = metadata.parse(raw);
   const doc = { ...fields, title: fields.title ?? fields.id, ...source, body: source.text.slice(span.end).trim() };
   return { doc, raw };
+}
+
+export const documentLimit = 60_000;
+
+export function documentMarkdown(text: string) {
+  return text.slice(frontSpan(text).end).replace(/^\r?\n/, '').replace(/\r?\n$/, '').replace(/\r\n/g, '\n');
+}
+
+export function setDocumentMarkdown(text: string, markdown: string) {
+  const span = frontSpan(text);
+  const header = text.slice(0, span.end);
+  if (!markdown) return header;
+  const separator = header.endsWith(span.eol) ? span.eol : span.eol + span.eol;
+  return header + separator + markdown.replace(/\r\n?|\n/g, span.eol) + span.eol;
 }
 
 export function markdownSections(body: string) {
@@ -311,7 +331,7 @@ function readTask(doc: Document, raw: unknown): Task {
 
 function sourcePath(path: string) {
   return path === 'project.md' || path === 'settings.md' ||
-    /^(?:(?:tasks|docs|diagrams|runs)\/.+\.md|proposals\/[^/]+\/proposal\.md)$/.test(path);
+    /^(?:(?:tasks|docs|diagrams|layouts|runs)\/.+\.md|proposals\/[^/]+\/proposal\.md)$/.test(path);
 }
 
 export function loadWorkspace(files: Source[], revision: string, directory: string, scanDiagnostics: Diagnostic[] = []): Workspace {
@@ -319,6 +339,7 @@ export function loadWorkspace(files: Source[], revision: string, directory: stri
   const diagnostics = [...scanDiagnostics];
   const documents: Document[] = [];
   const diagrams: DiagramDocument[] = [];
+  const layouts: LayoutDocument[] = [];
   const tasks: Task[] = [];
   const runs: Run[] = [];
   const proposalDocs: { doc: Document; fields: z.infer<typeof proposalMetadata> }[] = [];
@@ -331,12 +352,13 @@ export function loadWorkspace(files: Source[], revision: string, directory: stri
       const location = doc.path.split('/')[0];
       const category: Record<Document['type'], string> = {
         project: 'project.md', settings: 'settings.md', diagram: 'diagrams', task: 'tasks',
-        proposal: 'proposals', doc: 'docs', run: 'runs',
+        layout: 'layouts', proposal: 'proposals', doc: 'docs', run: 'runs',
       };
       if (location !== category[doc.type]) throw new Error('Document type does not match its workspace folder');
       if (documents.some(({ id }) => id === doc.id)) throw new Error('Duplicate ID: ' + doc.id);
       switch (doc.type) {
         case 'diagram': diagrams.push(readDiagram(doc)); break;
+        case 'layout': layouts.push(readLayout(doc)); break;
         case 'task': tasks.push(readTask(doc, raw)); break;
         case 'run': runs.push({ ...doc, ...runMetadata.parse(raw) }); break;
         case 'proposal': proposalDocs.push({ doc, fields: proposalMetadata.parse(raw) }); break;
@@ -359,10 +381,27 @@ export function loadWorkspace(files: Source[], revision: string, directory: stri
     };
     const [item] = fields.targets;
     const target = diagrams.find(({ id, path }) => id === item.id && path === item.file);
-    if (fields.targets.length !== 1 || !target || item.delete) {
-      return { ...proposal, issue: 'This review requires one existing diagram target.' };
-    }
+    const screen = layouts.find(({ id, path }) => id === item.id && path === item.file);
+    if (fields.targets.length !== 1 || (!target && !screen) || item.delete) return { ...proposal, issue: 'This review requires one existing diagram or layout.' };
     const folder = doc.path.slice(0, doc.path.lastIndexOf('/'));
+    if (screen) {
+      const version = { target: screen, proposed: null as LayoutDocument | null, original: null as LayoutDocument | null };
+      function edition(kind: 'files' | 'base') {
+        const source = sources.get(folder + '/' + kind + '/' + item.file);
+        if (!source) return null;
+        const { doc } = readDocument(source);
+        if (doc.type !== 'layout' || doc.id !== item.id) throw new Error('Proposal layout ID does not match its target');
+        return readLayout(doc);
+      }
+      try {
+        version.proposed = edition('files');
+        version.original = edition('base');
+        const issue = !version.proposed ? 'The proposed layout file is missing.' : version.original && version.original.hash !== item.base ? 'The saved proposal base does not match its recorded hash.' :
+          fields.status === 'open' && screen.hash !== item.base ? 'The layout changed. Ask the agent to refresh its proposal against the current layout.' : null;
+        return { ...proposal, screen: version, issue };
+      } catch (error) { return { ...proposal, screen: version, issue: 'Invalid layout proposal: ' + String(error) }; }
+    }
+    if (!target) return { ...proposal, issue: 'The target could not be found.' };
     function edition(kind: 'files' | 'base') {
       const source = sources.get(folder + '/' + kind + '/' + item.file);
       if (!source) return null;
@@ -384,7 +423,7 @@ export function loadWorkspace(files: Source[], revision: string, directory: stri
     }
   });
 
-  return { revision, directory, project, documents, diagrams, tasks, proposals, settings, diagnostics,
+  return { revision, directory, project, documents, diagrams, layouts, tasks, proposals, settings, diagnostics,
     runs: runs.sort((a, b) => b.ended.localeCompare(a.ended) || b.id.localeCompare(a.id)) };
 }
 
@@ -404,14 +443,27 @@ export function diagramDiff(current: Diagram, proposed: Diagram) {
   return { nodes: diff(current.nodes, proposed.nodes), edges: diff(current.edges, proposed.edges) };
 }
 
-export function contextPack(workspace: Workspace, taskId: string) {
+export type ContextPackOptions = { tokenBudget?: number };
+
+export function contextPack(workspace: Workspace, taskId: string, options: ContextPackOptions = {}) {
   const task = workspace.tasks.find(({ id }) => id === taskId);
   if (!task) return null;
-  const sections = ['# ' + task.title, 'Task: ' + task.id];
-  if (task.requirement) sections.push('## Requirements\n\n' + task.requirement);
-  sections.push('## Acceptance criteria\n\n' + task.acceptance.map((item) => '- ' + item).join('\n'));
-  if (task.verify.length) sections.push('## Verification instructions\n\n' + task.verify.map((item) => '- ' + item).join('\n'));
-  if (task.scope?.paths?.length) sections.push('## Scope\n\n' + task.scope.paths.map((path) => '- ' + path).join('\n'));
+  const tokenBudget = options.tokenBudget ?? workspace.settings.context_pack?.token_budget ?? 6_000;
+  if (!Number.isInteger(tokenBudget) || tokenBudget < 1) throw new Error('Context pack token budget must be a positive integer.');
+  const header = '# ' + task.title + '\n\nTask: ' + task.id;
+  const required = ['## Acceptance criteria\n\n' + task.acceptance.map((item) => '- ' + item).join('\n')];
+  const supplemental: string[] = [];
+  if (task.requirement) supplemental.push('## Requirements\n\n' + task.requirement);
+  if (task.depends_on.length) supplemental.push('## Dependencies\n\n' + task.depends_on.map((id) => {
+    const dependency = workspace.tasks.find((entry) => entry.id === id);
+    return '- ' + id + ': ' + (dependency ? dependency.title + ' — ' + dependency.status : 'missing task');
+  }).join('\n'));
+  if (task.verify.length) supplemental.push('## Verification instructions\n\n' + task.verify.map((item) => '- ' + item).join('\n'));
+  if (task.scope?.paths?.length) supplemental.push('## Scope\n\n' + task.scope.paths.map((path) => '- ' + path).join('\n'));
+  const latest = workspace.runs.find((run) => run.task === task.id);
+  if (latest) supplemental.push('## Latest run\n\n' + latest.outcome + ' (' + latest.ended + '): ' + (latest.body || 'No run summary recorded.'));
+  const referenced: { ref: string; section: string }[] = [];
+  const docLinks = new Set<string>();
   for (const ref of task.links) {
     const [id, anchor] = ref.split('#');
     const diagram = workspace.diagrams.find((entry) => entry.id === id);
@@ -419,10 +471,43 @@ export function contextPack(workspace: Workspace, taskId: string) {
       const nodes = new Map(diagram.model.nodes.map(({ id, text }) => [id, text]));
       const routes = diagram.model.edges.filter(({ from, to }) => !anchor || from === anchor || to === anchor)
         .map(({ from, to, label }) => '- ' + nodes.get(from) + ' → ' + nodes.get(to) + (label ? ' (' + label + ')' : ''));
-      sections.push('## ' + diagram.title + (anchor && nodes.has(anchor) ? ' · ' + nodes.get(anchor) : '') + '\n\n' + routes.join('\n'));
+      referenced.push({ ref, section: '## ' + diagram.title + (anchor && nodes.has(anchor) ? ' · ' + nodes.get(anchor) : '') + '\n\n' + routes.join('\n') });
     }
-    const doc = workspace.documents.find((entry) => entry.id === id && entry.type === 'doc');
-    if (doc) sections.push('## ' + doc.title + '\n\n' + doc.body);
+    const layout = workspace.layouts.find((entry) => entry.id === id);
+    if (layout) {
+      const excerpt = layoutContext(layout, anchor);
+      if (excerpt) referenced.push({ ref, section: '## Screen · ' + layout.title + '\n\n' + excerpt });
+      else referenced.push({ ref, section: '## Missing layout block\n\n' + ref });
+      layout.links.forEach((link) => docLinks.add(link));
+    }
+    docLinks.add(ref);
   }
+  for (const ref of docLinks) {
+    const [id, anchor] = ref.split('#');
+    const doc = workspace.documents.find((entry) => entry.id === id && entry.type === 'doc');
+    if (!doc) {
+      if (!workspace.diagrams.some((entry) => entry.id === id) && !workspace.layouts.some((entry) => entry.id === id)) referenced.push({ ref, section: '' });
+      continue;
+    }
+    const body = anchor ? markdownSections(doc.body).find(({ title }) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') === anchor)?.text : doc.body;
+    if (body) referenced.push({ ref, section: '## ' + doc.title + '\n\n' + body.slice(0, 8_000) + (body.length > 8_000 ? '\n\n[Excerpt — read ' + doc.path + ' for the full document.]' : '') });
+    else if (anchor) referenced.push({ ref, section: '' });
+  }
+  const sections = [header, ...required, ...supplemental];
+  const estimatedTokens = (text: string) => Math.ceil(text.length / 4);
+  const addWithinBudget = (section: string) => {
+    if (estimatedTokens([...sections, section].join('\n\n')) > tokenBudget) return false;
+    sections.push(section);
+    return true;
+  };
+  const omitted: string[] = [];
+  for (const item of referenced) {
+    if (!item.section || !addWithinBudget(item.section)) omitted.push(item.ref);
+  }
+  if (omitted.length) {
+    sections.push('## Omitted references\n\n' + [...new Set(omitted)].map((ref) => '- ' + ref).join('\n') + '\n\nRead these project documents directly if needed.');
+  }
+  const coreTokens = estimatedTokens(sections.slice(0, 2 + supplemental.length).join('\n\n'));
+  if (coreTokens > tokenBudget) sections.push('## Budget note\n\nCore task instructions use about ' + coreTokens + ' tokens, above the configured estimate of ' + tokenBudget + '. Acceptance and task status context were kept intact.');
   return sections.join('\n\n');
 }

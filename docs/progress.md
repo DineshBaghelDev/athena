@@ -1,6 +1,6 @@
 # Progress tracker
 
-Updated: 2026-12-01
+Updated: 2026-12-02
 
 ## Completed
 
@@ -14,6 +14,9 @@ Updated: 2026-12-01
 - The board previews the exact drop position and opens task details on demand. The canvas arranges connected nodes, saves manual placement, and supports session undo and redo. A workspace switcher opens tasks, diagrams, documents, and reviews by name or ID.
 - Pulling a connector from a canvas box reserves a placement and opens its label for direct typing. The workspace opens blank by default and surfaces only pending agent changes in the review navigation.
 - A connector can link existing boxes by pointer or keyboard while keeping their positions. Selected connectors can be labeled or removed, and those edits participate in canvas history.
+- The local workspace can create, edit, and preview Markdown briefs. A brief can open a linked screen with an editable nested layout and desktop, tablet, and phone previews.
+- A screen or selected block can draft tasks. A connected agent can propose a screen layout and dependent tasks together, with a visual comparison and explicit approval before the changes are applied. The user queues the drafts, and required run checks plus human verification unlock downstream work. This covers parts of M2-05, M2-07, M4-01, M4-04, and M5-01 through M5-08.
+- Projects can be created and opened in the local app. The connection dialog copies the project-specific Codex command and MCP configuration.
 
 ## Active
 
@@ -27,7 +30,8 @@ Updated: 2026-12-01
 
 - The spec is a pre-implementation draft. Spikes S1–S4 may change parts of it (serialisation, layout persistence, locking, sidecar packaging).
 - Full performance budgets remain unmeasured. The audit log records a local measurement of unchanged workspace polling.
-- The browser opens a configured project with the Node adapter. Diagram review accepts one existing diagram at a time, and a stale base is refused. Wireframe and document authoring, native integration, and the Rust conformance suite remain outside this slice.
+- The local app uses the Node adapter. Each review applies changes to one existing diagram or screen. It refuses a stale base and requires re-review. Native integration and the Rust conformance suite remain open.
+- The current layout editor provides structured blocks and review-width previews. Canvas resize handles, authoring per-device overrides, HTML/CSS export, and review threads are still planned.
 
 ## Next action
 

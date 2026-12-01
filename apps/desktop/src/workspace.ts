@@ -2,6 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Action } from '../../../packages/core/src/workflow.ts';
 import type { Workspace } from '../../../packages/core/src/workspace.ts';
 
+export function workspaceApi(path: string, refresh = false) {
+  const query = new URLSearchParams();
+  const project = new URLSearchParams(window.location.search).get('project');
+  if (project) query.set('project', project);
+  if (refresh) query.set('refresh', '');
+  return '/api/athena/' + path + (query.size ? '?' + query : '');
+}
+
 async function errorResponse(response: Response) {
   try {
     const result = await response.json() as { message?: string };
@@ -25,7 +33,7 @@ export function useWorkspace() {
     const controller = new AbortController();
     request.current = controller;
     try {
-      const response = await fetch(force ? '/api/athena/workspace?refresh' : '/api/athena/workspace', {
+      const response = await fetch(workspaceApi('workspace', force), {
         cache: 'no-store', headers: etag.current ? { 'If-None-Match': etag.current } : {},
         signal: controller.signal,
       });
@@ -68,7 +76,7 @@ export function useWorkspace() {
     setSaving(true);
     setActionError('');
     try {
-      const response = await fetch('/api/athena/actions', {
+      const response = await fetch(workspaceApi('actions'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(action),
       });
       if (!response.ok) throw new Error(await errorResponse(response));

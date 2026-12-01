@@ -5,7 +5,7 @@ import { defineConfig } from 'vite';
 import { athenaApi } from './apps/desktop/server/api.ts';
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), athenaApi()],
+  plugins: [react(), tailwindcss(), athenaApi(fileURLToPath(new URL('./packages/mcp/src/main.ts', import.meta.url)))],
   server: {
     watch: { ignored: ['**/.athena-workspaces/**', '**/.athena/**'] },
     fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.athena-workspaces/**', '**/.athena/**'] },

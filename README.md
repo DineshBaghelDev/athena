@@ -1,6 +1,6 @@
 # Athena
 
-Review a diagram change, hand approved work to a coding agent, and verify its results. Athena stores the workspace in Markdown files that the browser app, CLI, and MCP server share.
+Write a brief, design a screen, and hand the approved work to a coding agent. The local app, CLI, and MCP server share the same project Markdown.
 
 ## Open Athena
 
@@ -13,13 +13,14 @@ pnpm dev
 
 Open [Athena](http://127.0.0.1:5173/). The first launch creates `.athena-workspaces/workspace` with one empty diagram. Decisions, diagrams, tasks, claims, and run reports live in that project's `.athena/` folder.
 
-1. Click **Add first box** and type its name. **Enter** saves and **Esc** cancels. Drag a **+** handle from a selected box onto another box to connect them. Drop onto open canvas to create a connected box, or click **+** to create one nearby.
-2. Agent changes submitted through the CLI or MCP appear under **Needs review**. Compare **Current** and **Proposed**, then approve or request changes. Approval moves a linked task to **Ready**. Use **Jump to** to reopen a past review.
-3. Claim a task in Athena or through an agent tool and open **View context pack** for its acceptance criteria. Record the results of checks you ran. Passing all required checks moves the task to **Review**. **Verify and mark done** makes the final human decision.
+1. Open **Docs → New document** and write the outcome, constraints, and edge cases. Save the brief and use **Design screen** to link it to a blank screen or a template.
+2. Compose the screen with stack, row, or grid sections. Check desktop, tablet, and mobile and attach state or interaction notes to the blocks the agent will build.
+3. Use **Plan tasks** to draft work from the screen, or **Plan with an agent** to copy a scoped prompt for a connected agent. Agent changes show up under **Needs review**, where you can compare **Current** and **Proposed** and approve or request changes. Approved screen plans create draft tasks, with prerequisites and acceptance criteria attached.
+4. Open **Work plan** and queue the drafts when they’re ready. An agent claims the next eligible task and reads its context pack. Passing the required checks moves the task to **Review**. Use **Verify and mark done** to complete it and unlock dependent work.
 
 Drag cards to reorder a column or move between stages. The insertion line marks where the card will land. A drop into **Review** opens the run form, and approval and verification gates still apply. With the keyboard, focus a card, pick it up with **Space**, move with the arrow keys, and drop with **Space**. Use **Ctrl+K** or **⌘K** to find a task, diagram, document, or review.
 
-Drag existing boxes to move them. Double-click open canvas to add a standalone box, or double-click a box to rename it. The canvas makes room for new boxes and routes connectors around boxes where space allows. Select a connector to label or remove it. To connect by keyboard, select a box and press **C**, use the arrow keys to choose the destination, and press **Enter**. Use Undo and Redo for recent canvas edits. The browser reads external Markdown changes automatically.
+Use **Add first box** to start a diagram and type its name. **Enter** saves and **Esc** cancels. Pull a **+** handle onto an existing box to connect them, or drop on an empty spot to type a new box there. Double-click a box to rename it. To connect by keyboard, select a box and press **C**, use the arrow keys to choose the destination, and press **Enter**. Athena arranges the canvas, routes connectors around boxes where space allows, and picks up external Markdown changes automatically.
 
 ## Connect the CLI and MCP
 
@@ -50,11 +51,11 @@ Replace `TASK_ID` with the ID returned by `task next`. The claim command require
 
 Results are `passed`, `failed`, or `not-run`. Failed or incomplete checks are recorded and leave the task In progress.
 
-For an MCP client, use `node` as the command and pass the absolute path to `packages/mcp/src/main.ts`, then `--agent` and the agent name. Add `--root` and the absolute project path if selecting another workspace. The live tools include `read_diagram`, `create_proposal`, `next_task`, `claim_task`, `get_context_pack`, and `record_run`. Pass the returned document hash as `base` when a tool requests it. Athena records results that an agent or reviewer reports.
+Open **Connect an agent** to copy the Codex setup command or MCP settings for the current project. An agent can read the brief and layout with `read_document` and `read_layout`, then submit a screen and its work with `create_plan`. The agent uses `next_task`, `claim_task`, and `get_context_pack` to start implementation, then `record_run` to report its checks. Pass the returned document hash as `base` when a tool requests it.
 
 ## Use another project
 
-Create a blank project with `pnpm athena init --root <folder>`, or add `--sample` to create Northstar in a separate folder. You can also point Athena at an existing `.athena/` workspace. Set `ATHENA_ROOT` before launching the browser app, and pass the same `--root` to CLI or MCP clients. In PowerShell:
+Use **Projects** in the workspace menu to switch projects or open an existing Athena folder by path. **New project** supports a standalone workspace or an existing code folder. For a command-line start, use `pnpm athena init --root <folder>`. Add `--sample` only when you want Northstar in a separate folder. Set `ATHENA_ROOT` before launching the browser app to choose its default and pass the same `--root` to CLI or MCP clients.
 
 ```powershell
 $env:ATHENA_ROOT = 'E:/Projects/northstar'

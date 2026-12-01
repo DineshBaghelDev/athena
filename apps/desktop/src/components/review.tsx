@@ -91,7 +91,7 @@ export function RequestChanges({ proposal, onClose, onSave, error, saving }: {
   const [feedback, setFeedback] = useState('');
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const saved = await onSave({ type: 'request-changes', proposal: proposal.id, base: proposal.hash, contentBase: proposal.proposed?.hash, feedback });
+    const saved = await onSave({ type: 'request-changes', proposal: proposal.id, base: proposal.hash, contentBase: (proposal.screen?.proposed ?? proposal.proposed)?.hash, feedback });
     if (saved) onClose();
   }
   return (

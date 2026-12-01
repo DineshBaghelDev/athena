@@ -14,9 +14,10 @@ import { availableToClaim, blockedBy, canVerify, claimExpired, latestRun, taskMo
 type Saver = (action: Action) => Promise<string | null>;
 type FormState = { onClose: () => void; onSave: Saver; saving: boolean; error: string };
 
-export function TaskBoard({ workspace, selectedId, selectedDiagram, onSelect, onAction, onReview, onCloseTask, saving, error, clearError }: {
+export function TaskBoard({ workspace, selectedId, selectedDiagram, onSelect, onAction, onReview, onCloseTask, saving, error, clearError, onArtifact }: {
   workspace: Workspace; selectedId: string | null; selectedDiagram?: string; onSelect: (id: string) => void;
   onAction: Saver; onReview: (id: string) => void; onCloseTask: () => void; saving: boolean; error: string; clearError: () => void;
+  onArtifact: (type: 'diagram' | 'layout' | 'doc', id: string, anchor?: string) => void;
 }) {
   const [packOpen, setPackOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -39,6 +40,11 @@ export function TaskBoard({ workspace, selectedId, selectedDiagram, onSelect, on
   const blocked = selected ? blockedBy(workspace, selected).map((id) => tasks.find((task) => task.id === id)?.title ?? id) : [];
   const proposal = workspace.proposals.find(({ id, status }) => status === 'open' && selected?.links.includes(id));
   const pack = selected ? contextPack(workspace, selected.id) : null;
+  const artifacts = (selected?.links ?? []).flatMap((ref) => {
+    const [id, anchor] = ref.split('#');
+    const entry = workspace.documents.find((doc) => doc.id === id);
+    return entry && (entry.type === 'doc' || entry.type === 'layout' || entry.type === 'diagram') ? [{ ref, id, anchor, title: entry.title, type: entry.type }] : [];
+  });
   const formProps = { saving, error, onSave: onAction };
 
   async function copyPack() {
@@ -81,6 +87,8 @@ export function TaskBoard({ workspace, selectedId, selectedDiagram, onSelect, on
           {selected.requirement && <p>{selected.requirement}</p>}
           {!!blocked.length && <p className="task-dependency"><LockKeyhole />Waiting for {blocked.join(', ')}</p>}
           {selected.claim && <p className="run-notice">{claimExpired(selected) ? 'Expired claim' : 'Claimed'} by {selected.claim.by}</p>}
+          {!!artifacts.length && <div className="task-artifacts" aria-label="Linked planning files">{artifacts.map(({ ref, id, anchor, title, type }) =>
+            <Button key={ref} size="sm" variant="ghost" onClick={() => onArtifact(type, id, anchor)}><FileText />{title}<ArrowRight /></Button>)}</div>}
           <Separator />
           <h3>Acceptance criteria</h3>
           <ul className="criteria-list">

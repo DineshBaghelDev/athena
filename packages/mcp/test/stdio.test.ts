@@ -81,4 +81,42 @@ test('stdio actions and human decisions share persisted proposals, claims, check
   const reopened = await openWorkspace(root);
   assert.equal((await reopened.read()).tasks.find(({ id }) => id === ready.id)?.status, 'done');
   assert.match(await readFile(join(root, '.athena', 'runs', passing.structuredContent.id + '.md'), 'utf8'), /A recorded passing result/);
+
+  const { id: brief } = await store.apply({ type: 'create-doc', title: 'Deployment brief', markdown: 'Show the release history on mobile.' }, human);
+  const { id: target } = await store.apply({ type: 'create-layout', title: 'Deployment overview', template: 'blank', brief }, human);
+  const screen = (await tool('read_layout', { id: target })).structuredContent;
+  assert.deepEqual(screen.brief, [brief]);
+  const plan = await tool('create_plan', {
+    target, base: screen.hash, title: 'Plan deployment history', summary: 'Show deployments by date.',
+    model: { ...screen.model, root: { ...screen.model.root, children: [{ id: 'history', type: 'list', label: 'Deployment history' }] } },
+    tasks: [
+      { key: 'history', title: 'Build deployment history', blocks: ['history'], acceptance: ['History appears at the mobile width.'] },
+      { key: 'states', title: 'Handle history states', blocks: ['history'], after: ['history'], acceptance: ['Show an empty state when there are no releases.'] },
+    ],
+  });
+  assert.ok(!plan.isError, JSON.stringify(plan));
+  const proposed = (await store.read()).proposals.find(({ id }) => id === plan.structuredContent.id)!;
+  assert.equal((await tool('next_task')).structuredContent.task, null);
+  await store.apply({ type: 'approve', proposal: proposed.id, base: proposed.hash, contentBase: proposed.screen?.proposed?.hash }, human);
+  workspace = await store.read();
+  const layout = workspace.layouts.find(({ id }) => id === target)!;
+  const tasks = workspace.tasks.filter(({ links }) => links.some((link) => link.startsWith(target + '#')));
+  assert.equal(tasks.length, 2);
+  assert.ok(tasks.every(({ status }) => status === 'draft'));
+  await store.apply({ type: 'queue-layout', target, base: layout.hash, tasks: tasks.map(({ id, hash }) => ({ task: id, base: hash })) }, human);
+  const planned = (await tool('next_task')).structuredContent.task;
+  assert.equal(planned.title, 'Build deployment history');
+  const plannedClaim = await tool('claim_task', { task: planned.id, base: planned.hash });
+  const plannedPack = (await tool('get_context_pack', { task: planned.id })).structuredContent.markdown;
+  assert.match(plannedPack, /Deployment history \[history/);
+  assert.match(plannedPack, /Show the release history on mobile/);
+  const reported = await tool('record_run', {
+    task: planned.id, base: plannedClaim.structuredContent.hash, summary: 'Checked history at the mobile review width.',
+    verify: [{ result: 'passed', step: 'History appears at the mobile width.' }],
+  });
+  assert.ok(!reported.isError, JSON.stringify(reported));
+  assert.equal((await tool('next_task')).structuredContent.task, null);
+  const completion = (await store.read()).tasks.find(({ id }) => id === planned.id)!;
+  await store.apply({ type: 'verify', task: completion.id, base: completion.hash }, human);
+  assert.equal((await tool('next_task')).structuredContent.task.title, 'Handle history states');
 });

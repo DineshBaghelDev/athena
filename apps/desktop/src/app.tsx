@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
-import { Clipboard, FileText, GitPullRequest, X } from 'lucide-react';
+import { Clipboard, GitPullRequest, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { DiagramCanvas } from '@/components/diagram';
+import { DocumentSurface, documentDraftChanged, newDocument, startDocumentDraft, type DocumentDraft } from '@/components/documents';
 import { JumpDialog } from '@/components/jump';
+import { LayoutReview, LayoutSurface, NewLayout, type LayoutBlockDraft } from '@/components/layouts';
+import { ProjectPicker } from '@/components/projects';
 import { ProposalInspector, RequestChanges } from '@/components/review';
 import { Explorer, StatusBar, Titlebar, type Screen } from '@/components/shell';
 import { TaskBoard } from '@/components/task-board';
-import { useWorkspace } from '@/workspace';
-import { markdownSections, type Proposal } from '../../../packages/core/src/workspace.ts';
+import { useWorkspace, workspaceApi } from '@/workspace';
+import type { Document, Proposal } from '../../../packages/core/src/workspace.ts';
 import type { Action } from '../../../packages/core/src/workflow.ts';
 
 type DiagramVersion = 'current' | 'proposed' | 'before';
@@ -23,15 +26,29 @@ export function App() {
   const [selected, setSelected] = useState<string | null>(null);
   const [diagramId, setDiagramId] = useState<string>();
   const [noteId, setNoteId] = useState<string>();
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, DocumentDraft>>({});
+  const [layoutId, setLayoutId] = useState<string>();
+  const [layoutBlock, setLayoutBlock] = useState<string>();
+  const [layoutTab, setLayoutTab] = useState<'block' | 'work'>('block');
+  const [blockDrafts, setBlockDrafts] = useState<Record<string, LayoutBlockDraft>>({});
+  const [creatingLayout, setCreatingLayout] = useState<{ brief?: Document } | null>(null);
   const [proposalId, setProposalId] = useState<string>();
   const [taskId, setTaskId] = useState<string | null>(null);
   const [request, setRequest] = useState<Proposal | null>(null);
   const [connect, setConnect] = useState(false);
   const [jump, setJump] = useState(false);
+  const [pickProject, setPickProject] = useState(false);
   const [histories, setHistories] = useState<Record<string, DiagramHistory>>({});
   const projectTitle = workspace?.project.title;
+  const hasDrafts = Object.values(noteDrafts).some(documentDraftChanged) || Object.keys(blockDrafts).length > 0;
 
   useEffect(() => { document.title = projectTitle ? 'Athena — ' + projectTitle : 'Athena'; }, [projectTitle]);
+  useEffect(() => {
+    if (!hasDrafts) return;
+    const prevent = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', prevent);
+    return () => window.removeEventListener('beforeunload', prevent);
+  }, [hasDrafts]);
   useEffect(() => {
     if (!projectTitle) return;
     const shortcut = (event: KeyboardEvent) => {
@@ -44,19 +61,24 @@ export function App() {
   }, [projectTitle]);
 
   if (!workspace) return <div className="app-shell">
-    <Titlebar onRefresh={() => void refresh(true)} onConnect={() => setConnect(true)} />
+    <Titlebar onRefresh={() => void refresh(true)} onConnect={() => setConnect(true)} onProjects={() => setPickProject(true)} />
     <main className="workspace-start" aria-live="polite">
       <h1>{connectionError ? 'Workspace unavailable' : 'Opening workspace…'}</h1>
       {connectionError && <><p>{connectionError}</p><Button onClick={() => void refresh(true)}>Try again</Button></>}
     </main>
+    {pickProject && <ProjectPicker onClose={() => setPickProject(false)} />}
   </div>;
 
-  const pending = workspace.proposals.find(({ status, target }) => status === 'open' && (!diagramId || target?.id === diagramId));
+  const pending = workspace.proposals.find(({ status, target, screen }) => status === 'open' && !screen && (!diagramId || target?.id === diagramId));
   const proposal = (proposalId ? workspace.proposals.find(({ id }) => id === proposalId) : null) ?? pending;
   const diagram = workspace.diagrams.find(({ id }) => id === diagramId) ?? proposal?.target ?? workspace.diagrams[0];
-  const note = workspace.documents.find(({ id, type }) => type === 'doc' && id === noteId) ??
-    workspace.documents.find(({ type }) => type === 'doc');
-  const showReview = screen === 'diagram' && inspector && !!proposal && (!proposal.target || proposal.target.id === diagram?.id);
+  const note = noteId === newDocument ? undefined : workspace.documents.find(({ id, type }) => type === 'doc' && id === noteId) ??
+    (noteId && noteDrafts[noteId] ? undefined : workspace.documents.find(({ type }) => type === 'doc'));
+  const noteKey = noteId === newDocument || (noteId && noteDrafts[noteId]) ? noteId : note?.id;
+  const documentDraft = noteKey ? noteDrafts[noteKey] : undefined;
+  const layout = workspace.layouts.find(({ id }) => id === layoutId) ?? workspace.layouts[0];
+  const showReview = screen === 'diagram' && inspector && !!proposal && !proposal.screen && (!proposal.target || proposal.target.id === diagram?.id);
+  const layoutReview = screen === 'layout' && inspector && proposal?.screen ? proposal : undefined;
   const waitingReview = !showReview && pending?.target?.id === diagram?.id ? pending : undefined;
   const comparing = showReview && !!proposal?.proposed;
   const canShowBefore = comparing && !!proposal?.original && diagram?.hash !== proposal.original.hash;
@@ -64,7 +86,7 @@ export function App() {
   const original = proposal?.original?.model ?? diagram?.model;
   const activeDiagram = activeVersion === 'proposed' ? proposal?.proposed?.model : activeVersion === 'before' ? original : diagram?.model;
   const linked = proposal ? workspace.tasks.filter(({ links }) => links.includes(proposal.id)) : [];
-  const currentPath = screen === 'board' ? 'tasks/' : screen === 'notes' ? note?.path : diagram?.path;
+  const currentPath = screen === 'board' ? 'tasks/' : screen === 'notes' ? note?.path ?? 'docs/' : screen === 'layout' ? layout?.path ?? 'layouts/' : diagram?.path;
   const busy = saving || !!connectionError;
   const error = connectionError || actionError;
   const savedHistory = diagram ? histories[diagram.id] : undefined;
@@ -81,11 +103,44 @@ export function App() {
       setVersion('current');
     }
     if (next === 'notes' && id) setNoteId(id);
+    if (next === 'layout') {
+      if (id) setLayoutId(id);
+      setLayoutBlock(undefined);
+      setLayoutTab('block');
+      setInspector(false);
+      setProposalId(undefined);
+    }
     if (next === 'board') setTaskId(id ?? null);
+  }
+
+  function newDoc() {
+    setNoteDrafts((all) => all[newDocument] ? all : { ...all, [newDocument]: startDocumentDraft() });
+    navigate('notes', newDocument);
+  }
+
+  function clearDocDraft(key: string) {
+    setNoteDrafts((all) => { const next = { ...all }; delete next[key]; return next; });
+  }
+
+  async function saveDoc() {
+    if (!noteKey || !documentDraft) return;
+    const { base, title, markdown, originalMarkdown } = documentDraft;
+    const saved = await apply(base ? { type: 'edit-doc', target: noteKey, base, title, markdown: markdown === originalMarkdown ? undefined : markdown }
+      : { type: 'create-doc', title, markdown });
+    if (saved) {
+      clearDocDraft(noteKey);
+      setNoteId((active) => !active || active === noteKey ? saved : active);
+    }
   }
 
   function openReview(id: string) {
     const entry = workspace?.proposals.find((item) => item.id === id);
+    if (entry?.screen) {
+      navigate('layout', entry.screen.target.id);
+      setProposalId(id);
+      setInspector(true);
+      return;
+    }
     if (entry) setDiagramId(entry.target?.id);
     setProposalId(id);
     setScreen('diagram');
@@ -96,8 +151,9 @@ export function App() {
   }
 
   async function approve() {
-    if (!proposal?.proposed) return;
-    const id = await apply({ type: 'approve', proposal: proposal.id, base: proposal.hash, contentBase: proposal.proposed.hash });
+    const proposed = proposal?.screen?.proposed ?? proposal?.proposed;
+    if (!proposal || !proposed) return;
+    const id = await apply({ type: 'approve', proposal: proposal.id, base: proposal.hash, contentBase: proposed.hash });
     if (id) { setProposalId(id); setVersion('current'); setSelected(null); }
   }
 
@@ -137,9 +193,10 @@ export function App() {
             : <Button size="icon-sm" variant="ghost" aria-label="Dismiss error" onClick={dismissError}><X /></Button>}
         </div>}
         <div className="workspace-shell" data-inspector={showReview}>
-          <Explorer workspace={workspace} screen={screen} selected={screen === 'notes' ? note?.id : diagram?.id}
-            proposal={showReview ? proposal?.id : undefined} navigate={navigate} openReview={openReview}
-            onJump={() => setJump(true)} onRefresh={() => void refresh(true)} onConnect={() => setConnect(true)} />
+          <Explorer workspace={workspace} screen={screen} selected={screen === 'notes' ? note?.id : screen === 'layout' ? layout?.id : diagram?.id}
+            proposal={showReview || layoutReview ? proposal?.id : undefined} navigate={navigate} openReview={openReview}
+            onJump={() => setJump(true)} onRefresh={() => void refresh(true)} onConnect={() => setConnect(true)} onNewDoc={newDoc} onNewLayout={() => setCreatingLayout({})}
+            onProjects={() => setPickProject(true)} />
           <main className="editor">
             {screen === 'diagram' && (
               <>
@@ -168,19 +225,33 @@ export function App() {
                       connector: (base, change) => saveDiagram({ type: 'edit-connector', target: diagram.id, base, change }),
                       canUndo: !!history?.past.length, canRedo: !!history?.future.length, restore: restoreDiagram,
                     } : undefined} />
-                </> : <div className="workspace-start"><h1>No diagram available</h1><p>Open a valid Markdown diagram from the project.</p></div>}
+                </> : <div className="workspace-start"><h2>No diagram available</h2><p>Start planning a screen, or switch to another project.</p>
+                  <div className="toolbar-actions"><Button onClick={() => setCreatingLayout({})}>New screen</Button>
+                    <Button variant="outline" onClick={() => setPickProject(true)}>Projects</Button></div></div>}
               </>
             )}
             {screen === 'board' && <TaskBoard workspace={workspace} selectedId={taskId} selectedDiagram={diagram?.id} onSelect={setTaskId}
-              onAction={apply} onReview={openReview} onCloseTask={() => setTaskId(null)} saving={busy} error={actionError} clearError={dismissError} />}
-            {screen === 'notes' && (
-              <>
-                <header className="surface-bar"><div className="surface-title"><h1><FileText aria-hidden="true" />{note?.title ?? 'Docs'}</h1></div></header>
-                {note && <article className="notes-body">
-                  {markdownSections(note.body).map(({ title, text }, index) => <section key={index}>{title && <h2>{title}</h2>}<p>{text}</p></section>)}
-                </article>}
-              </>
-            )}
+              onAction={apply} onReview={openReview} onCloseTask={() => setTaskId(null)} saving={busy} error={actionError} clearError={dismissError}
+              onArtifact={(type, id, anchor) => { navigate(type === 'doc' ? 'notes' : type, id); if (type === 'layout') setLayoutBlock(anchor); }} />}
+            {screen === 'notes' && <DocumentSurface key={(noteKey ?? 'docs') + (documentDraft ? ':edit' : '')} doc={note} draft={documentDraft} onNew={newDoc}
+              saving={busy} onLayout={(brief) => setCreatingLayout({ brief })} onEdit={() => {
+                if (note) { setNoteId(note.id); setNoteDrafts((all) => ({ ...all, [note.id]: startDocumentDraft(note) })); }
+              }} onChange={(draft) => { if (noteKey) setNoteDrafts((all) => ({ ...all, [noteKey]: draft })); }} onSave={saveDoc}
+              onDiscard={() => { if (noteKey) clearDocDraft(noteKey); if (noteId === newDocument) setNoteId(undefined); dismissError(); }} />}
+            {screen === 'layout' && (layoutReview ? <LayoutReview key={layoutReview.id} proposal={layoutReview} busy={busy}
+              onApprove={() => void approve()} onRequest={() => { dismissError(); setRequest(layoutReview); }} onClose={() => setInspector(false)}
+              onOpenWorkPlan={() => { navigate('layout', layoutReview.screen?.target.id); setLayoutTab('work'); }} /> :
+              <LayoutSurface workspace={workspace} layout={layout} block={layoutBlock} initialTab={layoutTab} save={apply} saving={busy} error={actionError}
+                blockDrafts={blockDrafts} onDraft={(keys, draft) => setBlockDrafts((all) => {
+                  const next = { ...all };
+                  for (const key of keys) {
+                    if (draft) next[key] = draft;
+                    else delete next[key];
+                  }
+                  return next;
+                })}
+                onCreate={() => setCreatingLayout({})} onDoc={(id) => navigate('notes', id)} onScreen={(id) => navigate('layout', id)}
+                onTask={(id) => navigate('board', id)} onConnect={() => setConnect(true)} />)}
           </main>
           {showReview && proposal && <ProposalInspector proposal={proposal} linked={linked} selected={selected}
             onSelect={(id, removed) => { setVersion(removed ? canShowBefore ? 'before' : 'current' : 'proposed'); setSelected(id); }}
@@ -189,31 +260,63 @@ export function App() {
             onClose={() => setInspector(false)} disabled={busy} />}
         </div>
       </div>
-      <StatusBar workspace={workspace} path={currentPath ?? 'project.md'} saving={saving} connected={!connectionError} />
+      <StatusBar workspace={workspace} path={currentPath ?? 'project.md'} saving={saving} connected={!connectionError} dirty={hasDrafts} />
+      {creatingLayout && <NewLayout brief={creatingLayout.brief} saving={busy} onClose={() => setCreatingLayout(null)} onSave={async (action) => {
+        const saved = await apply(action);
+        if (saved) navigate('layout', saved);
+        return saved;
+      }} />}
       {request && <RequestChanges proposal={request} onClose={() => { setRequest(null); dismissError(); }}
         onSave={async (action) => { const id = await apply(action); if (id) setProposalId(id); return id; }} saving={busy} error={actionError} />}
-      {connect && <ConnectAgent root={workspace.directory} onClose={() => setConnect(false)} />}
+      {connect && <ConnectAgent onClose={() => setConnect(false)} />}
+      {pickProject && <ProjectPicker current={workspace.directory} onClose={() => setPickProject(false)} />}
       {jump && <JumpDialog workspace={workspace} close={() => setJump(false)} choose={(destination) => {
         if (destination.kind === 'proposal') openReview(destination.id);
         else if (destination.kind === 'task') navigate('board', destination.id);
+        else if (destination.kind === 'new-doc') newDoc();
+        else if (destination.kind === 'new-layout') setCreatingLayout({});
         else navigate(destination.kind, destination.kind === 'board' ? undefined : destination.id);
       }} />}
     </div>
   );
 }
 
-function ConnectAgent({ root, onClose }: { root: string; onClose: () => void }) {
+type AgentConnection = { command: string; platform: string; configuration: string };
+
+function ConnectAgent({ onClose }: { onClose: () => void }) {
+  const [connection, setConnection] = useState<AgentConnection>();
+  const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
-  const command = 'pnpm athena --root ' + JSON.stringify(root.replaceAll('\\', '/')) + ' --agent Codex task next';
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch(workspaceApi('agent-connection'), { signal: controller.signal });
+        if (!response.ok) throw new Error('Could not load the agent connection for this project.');
+        const connection = await response.json() as AgentConnection;
+        if (!controller.signal.aborted) setConnection(connection);
+      } catch (problem) {
+        if (!controller.signal.aborted) setError(problem instanceof Error ? problem.message : String(problem));
+      }
+    })();
+    return () => controller.abort();
+  }, [attempt]);
+  async function copy(value: string, label: string) {
+    try { await navigator.clipboard.writeText(value); setCopied(label + ' copied'); }
+    catch { setCopied('Clipboard unavailable. Select the command to copy it.'); }
+  }
   return <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
     <DialogContent className="wide-dialog">
-      <DialogHeader><DialogTitle>Connect an agent</DialogTitle><DialogDescription>Run this command from the Athena checkout to find approved work in this project.</DialogDescription></DialogHeader>
-      <pre className="copy-command">{command}</pre>
-      <p className="muted-copy">For an MCP client, launch the Athena stdio server with this project directory as its root.</p>
-      <DialogFooter><span role="status">{copied}</span><Button variant="outline" onClick={async () => {
-        try { await navigator.clipboard.writeText(command); setCopied('Copied'); }
-        catch { setCopied('Select the command to copy it.'); }
-      }}><Clipboard />Copy command</Button></DialogFooter>
+      <DialogHeader><DialogTitle>Connect an agent</DialogTitle><DialogDescription>Connect this project once to send screens for review, claim queued tasks, and report check results.</DialogDescription></DialogHeader>
+      {connection ? <>
+        <p className="muted-copy">Run this in {connection.platform === 'win32' ? 'PowerShell' : 'your terminal'}, then start a new Codex chat. For another MCP client, use the MCP settings below.</p>
+        <pre className="copy-command">{connection.command}</pre>
+        <DialogFooter><Button variant="outline" onClick={() => void copy(connection.configuration, 'MCP settings')}>Copy MCP settings</Button>
+          <Button onClick={() => void copy(connection.command, 'Codex command')}><Clipboard />Copy Codex command</Button></DialogFooter>
+        <span role="status" className="muted-copy">{copied}</span>
+      </> : error ? <><p role="alert">{error}</p><DialogFooter><Button variant="outline" onClick={() => { setError(''); setAttempt((value) => value + 1); }}>Retry</Button></DialogFooter></>
+        : <p role="status" className="muted-copy">Loading connection…</p>}
     </DialogContent>
   </Dialog>;
 }

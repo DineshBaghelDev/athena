@@ -1,15 +1,18 @@
 import { useState } from 'react';
-import { ClipboardList, FileText, GitPullRequest, Network, Search } from 'lucide-react';
+import { ClipboardList, FileText, GitPullRequest, Network, PanelsTopLeft, Plus, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import type { Workspace } from '../../../../packages/core/src/workspace.ts';
 
-type Destination = { id: string; title: string; kind: 'board' | 'diagram' | 'notes' | 'proposal' | 'task' };
+type Destination = { id: string; title: string; kind: 'board' | 'diagram' | 'notes' | 'layout' | 'proposal' | 'task' | 'new-doc' | 'new-layout' };
 const kinds = {
   board: { icon: ClipboardList, label: 'Workspace' },
   diagram: { icon: Network, label: 'Diagram' },
   notes: { icon: FileText, label: 'Document' },
+  layout: { icon: PanelsTopLeft, label: 'Screen' },
+  'new-doc': { icon: Plus, label: 'Action' },
+  'new-layout': { icon: Plus, label: 'Action' },
   proposal: { icon: GitPullRequest, label: 'Review' },
   task: { icon: ClipboardList, label: 'Task' },
 };
@@ -21,7 +24,10 @@ export function JumpDialog({ workspace, close, choose }: {
   const [selected, setSelected] = useState(0);
   const entries: Destination[] = [
     { id: 'board', title: 'Task board', kind: 'board' },
+    { id: 'doc', title: 'New doc', kind: 'new-doc' },
+    { id: 'layout', title: 'New layout', kind: 'new-layout' },
     ...workspace.diagrams.map(({ id, title }) => ({ id, title, kind: 'diagram' as const })),
+    ...workspace.layouts.map(({ id, title }) => ({ id, title, kind: 'layout' as const })),
     ...workspace.tasks.map(({ id, title }) => ({ id, title, kind: 'task' as const })),
     ...workspace.proposals.map(({ id, title }) => ({ id, title, kind: 'proposal' as const })),
     ...workspace.documents.filter(({ type }) => type === 'doc').map(({ id, title }) => ({ id, title, kind: 'notes' as const })),

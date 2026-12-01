@@ -5,6 +5,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { z } from 'zod';
 import { actorName, nextTask, WorkspaceError } from '../../core/src/workflow.ts';
 import { checkSchema, contextPack, docId, hashValue, stages } from '../../core/src/workspace.ts';
+import { screenPlan } from '../../core/src/layout.ts';
 import { openWorkspace } from '../../fs/src/northstar.ts';
 
 function result(data: Record<string, unknown>) {
@@ -32,7 +33,7 @@ export async function serveMcp(store: Awaited<ReturnType<typeof openWorkspace>>,
     return result({ id: outcome.id, path: doc?.path, hash: doc?.hash, status: doc?.status });
   };
 
-  const types = ['project', 'diagram', 'proposal', 'task', 'doc', 'run', 'settings'] as const;
+  const types = ['project', 'diagram', 'layout', 'proposal', 'task', 'doc', 'run', 'settings'] as const;
   server.registerTool('list_documents', {
     description: 'List current Markdown documents in the selected Athena project.', annotations: readOnly,
     inputSchema: { type: z.enum(types).optional() },
@@ -55,6 +56,22 @@ export async function serveMcp(store: Awaited<ReturnType<typeof openWorkspace>>,
     return diagram ? result({ model: diagram.model, hash: diagram.hash }) : missing(id);
   }));
 
+  server.registerTool('read_layout', {
+    description: 'Read the current screen model, linked brief IDs, and hash for a visual plan.', annotations: readOnly, inputSchema: { id: docId },
+  }, protect(async ({ id }: { id: string }) => {
+    const layout = (await store.read()).layouts.find((entry) => entry.id === id);
+    return layout ? result({ id, title: layout.title, model: layout.model, brief: layout.links, hash: layout.hash }) : missing(id);
+  }));
+
+  server.registerTool('create_plan', {
+    description: 'Propose a structured screen and implementation tasks from a brief. Read the existing layout and its brief first. The proposal is reviewed in Athena before any screen or tasks are applied.',
+    annotations: writeLocal, inputSchema: { target: docId, base: hashValue, title: z.string(), summary: z.string(), model: z.record(z.string(), z.unknown()), tasks: screenPlan },
+  }, protect(async (args: { target: string; base: string; title: string; summary: string; model: Record<string, unknown>; tasks: z.input<typeof screenPlan> }) => {
+    if (!(await store.read()).layouts.some((layout) => layout.id === args.target)) return missing(args.target);
+    const { model, tasks, ...proposal } = args;
+    return write({ ...proposal, type: 'propose', content: { model }, plan: tasks });
+  }));
+
   server.registerTool('list_tasks', {
     description: 'List current tasks, including their status and claim.', annotations: readOnly, inputSchema: { status: z.enum(stages).optional() },
   }, protect(async ({ status }: { status?: string }) => result({ tasks: (await store.read()).tasks.filter((task) => !status || task.status === status) })));
@@ -64,9 +81,10 @@ export async function serveMcp(store: Awaited<ReturnType<typeof openWorkspace>>,
   }, protect(async () => result({ task: nextTask(await store.read()) })));
 
   server.registerTool('get_context_pack', {
-    description: 'Read scoped Markdown for a real task and its applied linked design.', annotations: readOnly, inputSchema: { task: docId },
-  }, protect(async ({ task }: { task: string }) => {
-    const markdown = contextPack(await store.read(), task);
+    description: 'Build a scoped task prompt with acceptance criteria first. Include dependency status and latest run summary when available. Linked references use an estimated token budget and omitted references are listed for direct reading. Questions and review-thread notes appear only when stored in linked project documents.',
+    annotations: readOnly, inputSchema: { task: docId, budget: z.number().int().positive().max(100_000).optional() },
+  }, protect(async ({ task, budget }: { task: string; budget?: number }) => {
+    const markdown = contextPack(await store.read(), task, { tokenBudget: budget });
     return markdown ? { content: [{ type: 'text', text: markdown }], structuredContent: { markdown } } : missing(task);
   }));
 
@@ -84,7 +102,7 @@ export async function serveMcp(store: Awaited<ReturnType<typeof openWorkspace>>,
 
   const change = z.object({ id: docId, base: hashValue, text: z.string().optional(), model: z.record(z.string(), z.unknown()).optional() });
   server.registerTool('create_proposal', {
-    description: 'Submit a change to one diagram for human review. Provide its current hash and either replacement Markdown or a diagram model.',
+    description: 'Submit a change to one diagram or layout for human review. Provide its current hash and either replacement Markdown or a visual model.',
     annotations: writeLocal,
     inputSchema: { title: z.string(), summary: z.string(), task: docId.optional(), changes: z.array(change).length(1) },
   }, protect(async (args: { title: string; summary: string; task?: string; changes: z.infer<typeof change>[] }) => {
@@ -96,9 +114,16 @@ export async function serveMcp(store: Awaited<ReturnType<typeof openWorkspace>>,
 
   server.registerTool('record_run', {
     description: 'Record actual verification results for a claimed task. Passing all required checks sends it to human review.',
-    annotations: writeLocal, inputSchema: { task: docId, base: hashValue, summary: z.string(), verify: z.array(checkSchema) },
-  }, protect(async (args: { task: string; base: string; summary: string; verify: z.infer<typeof checkSchema>[] }) =>
-    write({ ...args, type: 'record-run', checks: args.verify })));
+    annotations: writeLocal, inputSchema: { task: docId, base: hashValue, summary: z.string(), verify: z.array(checkSchema).optional(), checks: z.array(checkSchema).optional() },
+  }, protect(async (args: { task: string; base: string; summary: string; verify?: z.infer<typeof checkSchema>[]; checks?: z.infer<typeof checkSchema>[] }) => {
+    if (args.verify && args.checks && JSON.stringify(args.verify) !== JSON.stringify(args.checks)) {
+      throw new WorkspaceError('validation_failed', 'Provide either verify or checks, or provide identical arrays in both fields.');
+    }
+    const checks = args.verify ?? args.checks;
+    if (!checks) throw new WorkspaceError('validation_failed', 'Provide verification results in verify or checks.');
+    const { verify: _verify, checks: _checks, ...base } = args;
+    return write({ ...base, type: 'record-run', checks });
+  }));
 
   server.registerTool('validate_workspace', {
     description: 'Read parsing diagnostics and open proposal conflicts.', annotations: readOnly, inputSchema: {},

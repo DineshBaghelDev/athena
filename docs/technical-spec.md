@@ -165,6 +165,8 @@ root:
 - **Component types:** the PRD §8.1 list. Unknown types render as a labelled box with a warning, never as an error.
 - **Mapping to CSS:** `direction: row|column` → flex. `grid` → CSS grid with `columns`. `gap`/`padding` → px. `grow`/`shrink` → flex. This mapping is shared by the renderer and the HTML/CSS export.
 
+The current local editor writes `label`, `placeholder`, `note`, `navigate`, `direction`, `columns`, `gap`, `padding`, `width`, `repeat.count`, and `states`. The renderer also reads `height`, `grow`, `hidden`, `repeat.mode` and viewport overrides. The remaining sizing, alignment, and export features are part of the wider 1.0 design. A screen links its brief with a `doc` ID in frontmatter `links`.
+
 ### 4.3 Data model (`athena-model`, P1) and sequence (`athena-sequence`, P1)
 ```yaml
 # athena-model
@@ -239,6 +241,8 @@ Folder `proposals/<prop-id>/`:
 - `base/<same path>`: a copy of the target **as the proposer read it**, used for 3-way merge. `create_proposal` writes it automatically. Hand-made proposals without it fall back to a 2-way diff against current content.
 - Each `targets[]` entry is `{file, id, base: "sha256:<hex>" | null, delete?: true}`.
 - Status values: `open` → `accepted | partial | rejected | superseded`. Files in a closed proposal are never re-applied.
+
+In the local app, one proposal targets one existing diagram or layout. A layout proposal can add `plan` to the manifest. Its tasks have `key`, `title`, `acceptance[]`, and optional `requirements`, `blocks[]`, `after[]`, and `paths[]`. `blocks` refer to block IDs in the proposed layout and `after` refers to other tasks in the plan by `key`. Approval checks the current layout and proposed file hashes together, applies the layout, and creates the planned work as Draft. The user queues the drafts separately. Tasks with unverified dependencies are ineligible for claims.
 
 ### 4.7 Review threads (`reviews/<target-id>.md`)
 ```markdown
@@ -379,6 +383,8 @@ Candidates whose `scope.paths` overlap an active claim's scope come back with `s
   6. Repository paths: list only, never file contents.
 - Anything cut is listed in an `Excluded` section with its refs, so the agent can fetch it on demand.
 
+The local app includes requirements, acceptance criteria, verification instructions, path scope, dependency status and latest run, and linked layout, diagram, and brief excerpts. It applies the configured estimate to excerpts and lists omitted refs. It keeps task instructions and reports when those alone exceed the estimate. The sources in items 4–5 require the planned review and question records.
+
 ## 9. Agent interfaces
 
 ### 9.1 MCP server
@@ -392,7 +398,7 @@ Candidates whose `scope.paths` overlap an active claim's scope come back with `s
 | `read_element` | `{ref}` | `{ref, kind, data, excerpt, docHash}` |
 | `search_context` | `{query, types?, limit?}` | ranked hits with refs and snippets |
 | `resolve_reference` | `{ref}` | `{ok, path, kind, fragile?}` |
-| `get_context_pack` | `{task, budget?}` | Markdown pack plus `excluded[]` |
+| `get_context_pack` | `{task, budget?}` | `{markdown}` with an `Excluded` section when applicable |
 | `list_tasks` | `{status?, assignee?, milestone?}` | task summaries |
 | `next_task` | `{}` | task summary plus warnings, or `null` |
 | `claim_task` / `release_task` | `{task, base}` | updated task plus hash |
@@ -402,7 +408,7 @@ Candidates whose `scope.paths` overlap an active claim's scope come back with `s
 | `update_diagram` / `update_layout` | `{id, base, model}` | hash, or `proposal_required` |
 | `render_preview` | `{id, format: svg\|png}` | image (P1 for png) |
 | `create_proposal` | `{title, summary, rationale?, changes: [{id?, path?, text \| model}]}` | proposal id |
-| `create_plan` | `{goal, tasks: [...], diagrams?: [...], layouts?: [...]}` | proposal id |
+| `create_plan` | `{target, base, title, summary, model, tasks}` with task fields from §4.6 | proposal id |
 | `list_threads` / `reply_thread` | `{target?, status?}` / `{thread, text}` | threads / ok |
 | `ask` / `get_answer` / `wait_for_answer` | `{question, options?, blocking?, refs?}` / `{id}` / `{id, timeoutSec ≤ 600}` | id / answer or `pending` |
 | `record_run` | `{task, outcome, summary, verify?, files_changed?, branch?, started?}` | run id |

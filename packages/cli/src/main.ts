@@ -13,9 +13,9 @@ const help = 'Athena · Local Markdown workspace\n\n' + [
   'validate                          Check workspace files',
   'task next                         Find an approved task',
   'task ready|claim|release|verify <task>',
-  'pack <task>                       Read the current scoped context',
-  'propose <diagram> <markdown>      Submit project-relative Markdown for review (--title, --summary, --task)',
-  'proposal approve <proposal>       Accept a diagram proposal as the human reviewer',
+  'pack <task> [--budget <tokens>]   Read the scoped task prompt (default: workspace setting)',
+  'propose <visual-id> <markdown>    Submit project-relative Markdown for review (--title, --summary, --task)',
+  'proposal approve <proposal>       Accept a design proposal as the human reviewer',
   'proposal request-changes <proposal> <feedback>',
   'run record <task> <json>           Report real checks from a project-relative JSON file',
   'mcp                               Start the stdio server',
@@ -30,7 +30,7 @@ async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
-      root: { type: 'string' }, agent: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' },
+      root: { type: 'string' }, agent: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' }, budget: { type: 'string' },
       base: { type: 'string' }, title: { type: 'string' }, summary: { type: 'string' }, task: { type: 'string' }, sample: { type: 'boolean' },
     },
   });
@@ -69,7 +69,11 @@ async function main() {
     return;
   }
   if (command === 'pack') {
-    const markdown = contextPack(workspace, need(first, 'Enter a task ID.'));
+    const budget = values.budget === undefined ? undefined : Number(values.budget);
+    if (budget !== undefined && (!Number.isInteger(budget) || budget < 1 || budget > 100_000)) {
+      throw new WorkspaceError('usage', 'Pass --budget as a positive integer up to 100000 estimated tokens.');
+    }
+    const markdown = contextPack(workspace, need(first, 'Enter a task ID.'), { tokenBudget: budget });
     if (markdown === null) throw new WorkspaceError('not_found', 'Unknown task: ' + first);
     print({ task: first, markdown }, markdown);
     return;
@@ -83,7 +87,11 @@ async function main() {
   }
   if (command === 'task' && first === 'next') {
     const task = nextTask(workspace);
-    print(task, task ? task.id + '  ' + task.title : 'No approved task is ready to claim.');
+    const warnings = task?.warnings ?? [];
+    const warningText = warnings.map((warning) => warning.code === 'scope_conflict'
+      ? 'Scope conflict: ' + warning.agent + ' is working on ' + warning.task + ' in ' + warning.paths.join(', ')
+      : warning.code).join('\n');
+    print(task, (task ? task.id + '  ' + task.title : 'No approved task is ready to claim.') + (warningText ? '\n' + warningText : ''));
     return;
   }
 
@@ -99,19 +107,28 @@ async function main() {
   } else if (command === 'proposal' && (first === 'approve' || first === 'request-changes')) {
     const proposal = workspace.proposals.find(({ id }) => id === second);
     if (!proposal) throw new WorkspaceError('not_found', 'Unknown proposal: ' + second);
-    const input = { proposal: proposal.id, base: values.base ?? proposal.hash, contentBase: proposal.proposed?.hash };
+    const input = { proposal: proposal.id, base: values.base ?? proposal.hash, contentBase: (proposal.screen?.proposed ?? proposal.proposed)?.hash };
     action = first === 'approve' ? { type: 'approve', ...input } : { type: 'request-changes', ...input, feedback: need(third, 'Enter feedback.') };
   } else if (command === 'propose') {
-    const diagram = workspace.diagrams.find(({ id }) => id === first);
-    if (!diagram) throw new WorkspaceError('not_found', 'Unknown diagram: ' + first);
+    const diagram = workspace.diagrams.find(({ id }) => id === first) ?? workspace.layouts.find(({ id }) => id === first);
+    if (!diagram) throw new WorkspaceError('not_found', 'Unknown diagram or layout: ' + first);
     action = {
       type: 'propose', target: diagram.id, base: values.base ?? diagram.hash, task: values.task,
       title: need(values.title, 'Provide a proposal title with --title.'), summary: need(values.summary, 'Describe the change with --summary.'),
       content: { text: await store.readInput(need(second, 'Enter the project-relative Markdown file.')) },
     };
   } else if (command === 'run' && first === 'record') {
-    const report = JSON.parse(await store.readInput(need(third, 'Enter the project-relative JSON report.'))) as Pick<Extract<Action, { type: 'record-run' }>, 'summary' | 'checks'>;
-    action = { type: 'record-run', ...taskBase(second), summary: report?.summary, checks: report?.checks };
+    const report = JSON.parse(await store.readInput(need(third, 'Enter the project-relative JSON report.'))) as {
+      summary?: string; checks?: Extract<Action, { type: 'record-run' }>['checks']; verify?: Extract<Action, { type: 'record-run' }>['checks'];
+    };
+    if (report?.checks && report?.verify && JSON.stringify(report.checks) !== JSON.stringify(report.verify)) {
+      throw new WorkspaceError('validation_failed', 'Report both checks and verify only when their arrays are identical.');
+    }
+    const checks = report?.checks ?? report?.verify;
+    if (typeof report?.summary !== 'string' || !Array.isArray(checks)) {
+      throw new WorkspaceError('validation_failed', 'The run report needs a summary and a checks or verify array.');
+    }
+    action = { type: 'record-run', ...taskBase(second), summary: report.summary, checks };
   } else {
     throw new WorkspaceError('usage', help);
   }

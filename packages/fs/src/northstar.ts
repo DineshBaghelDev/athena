@@ -5,11 +5,11 @@ import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unli
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { planAction, WorkspaceError, type Actor, type Edit } from '../../core/src/workflow.ts';
-import { loadWorkspace, makeMarkdown, type Diagnostic, type Workspace } from '../../core/src/workspace.ts';
+import { loadWorkspace, makeMarkdown, readDocument, type Diagnostic, type Workspace } from '../../core/src/workspace.ts';
 
 const sample = fileURLToPath(new URL('../../../fixtures/projects/northstar/.athena/', import.meta.url));
 export const defaultRoot = fileURLToPath(new URL('../../../.athena-workspaces/workspace', import.meta.url));
-const managed = ['tasks', 'docs', 'diagrams', 'runs', 'proposals'];
+const managed = ['tasks', 'docs', 'diagrams', 'layouts', 'runs', 'proposals'];
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const digest = (bytes: Uint8Array | string) => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException | null)?.code;
@@ -207,11 +207,11 @@ async function readWorkspace(root: string): Promise<Workspace> {
   return loadWorkspace(files, revision, root, diagnostics);
 }
 
-async function workspaceStarter(includeSample: boolean): Promise<Edit[]> {
+async function workspaceStarter(includeSample: boolean, title = 'Workspace'): Promise<Edit[]> {
   if (!includeSample) return [
     { path: 'diagrams/untitled.md', base: null, text: makeMarkdown({ schema: 1, id: 'diagram-untitled', type: 'diagram', title: 'Untitled diagram' },
       '```athena-diagram\nversion: 1\nkind: architecture\ndirection: LR\nnodes: []\nedges: []\n```') },
-    { path: 'project.md', base: null, text: makeMarkdown({ schema: 1, id: 'workspace', type: 'project', title: 'Workspace' }) },
+    { path: 'project.md', base: null, text: makeMarkdown({ schema: 1, id: 'workspace', type: 'project', title }) },
   ];
   const paths: string[] = [];
   await walk(sample, '', paths, []);
@@ -221,7 +221,7 @@ async function workspaceStarter(includeSample: boolean): Promise<Edit[]> {
   })));
 }
 
-export async function initializeWorkspace(path = process.env.ATHENA_ROOT || defaultRoot, options: { sample?: boolean } = {}) {
+export async function initializeWorkspace(path = process.env.ATHENA_ROOT || defaultRoot, options: { sample?: boolean; title?: string } = {}) {
   await mkdir(resolve(path), { recursive: true });
   const root = await realpath(resolve(path));
   await withLock(root, async () => {
@@ -231,9 +231,47 @@ export async function initializeWorkspace(path = process.env.ATHENA_ROOT || defa
       const entries = await readdir(athena);
       if (entries.length) throw new WorkspaceError('exists', 'This folder already has an .athena directory without a project file.');
     }
-    await writePlan(root, await workspaceStarter(!!options.sample));
+    await writePlan(root, await workspaceStarter(!!options.sample, options.title));
   });
   return root;
+}
+
+export async function workspaceEntry(directory: string) {
+  if (!isAbsolute(directory)) throw new WorkspaceError('invalid_path', 'Enter the full path to the project folder.');
+  const root = await optional(realpath(directory));
+  if (!root) throw new WorkspaceError('not_found', 'That project folder could not be found.');
+  const bytes = await currentFile(root, '.athena/project.md');
+  if (!bytes) throw new WorkspaceError('not_found', 'That folder does not contain an Athena project.');
+  const { doc } = readDocument({ path: 'project.md', text: decoder.decode(bytes), hash: digest(bytes) });
+  if (doc.type !== 'project') throw new WorkspaceError('validation_failed', 'The project metadata is invalid.');
+  return { title: doc.title, directory: root };
+}
+
+export async function listLocalWorkspaces(current?: string) {
+  const parent = dirname(defaultRoot);
+  const entries = await optional(readdir(parent, { withFileTypes: true })) ?? [];
+  const paths = new Set(entries.filter((entry) => entry.isDirectory()).map((entry) => join(parent, entry.name)));
+  if (current) paths.add(current);
+  if (process.env.ATHENA_ROOT) paths.add(resolve(process.env.ATHENA_ROOT));
+  const roots = [...paths];
+  const workspaces = new Map<string, Awaited<ReturnType<typeof workspaceEntry>>>();
+  for (let index = 0; index < roots.length; index += 16) {
+    const batch = await Promise.allSettled(roots.slice(index, index + 16).map(workspaceEntry));
+    for (const result of batch) if (result.status === 'fulfilled') workspaces.set(result.value.directory, result.value);
+  }
+  return [...workspaces.values()].sort((a, b) => a.title.localeCompare(b.title) || a.directory.localeCompare(b.directory));
+}
+
+export async function createLocalWorkspace(title: string, selected?: string) {
+  if (selected) {
+    if (!isAbsolute(selected)) throw new WorkspaceError('invalid_path', 'Enter the full path to the project folder.');
+    const directory = await optional(realpath(selected));
+    if (!directory || !(await stat(directory)).isDirectory()) throw new WorkspaceError('not_found', 'Choose an existing folder for this project.');
+    return workspaceEntry(await initializeWorkspace(directory, { title }));
+  }
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 45) || 'workspace';
+  const directory = join(dirname(defaultRoot), 'project-' + slug + '-' + randomUUID().slice(0, 8));
+  return workspaceEntry(await initializeWorkspace(directory, { title }));
 }
 
 export async function openWorkspace(path?: string) {
