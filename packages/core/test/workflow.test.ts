@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { appendFrontmatterLinks, contextPack, diagramDiff, editFields, loadWorkspace, readDocument, type Source } from '../src/workspace.ts';
+import { appendFrontmatterLinks, contextPack, diagramDiff, editFields, loadWorkspace, readDiagram, readDocument, type Source } from '../src/workspace.ts';
 import { human, nextTask, planAction, WorkspaceError } from '../src/workflow.ts';
 
 const fileNames = [
@@ -59,4 +59,42 @@ test('approval is blocked when the target or reviewed proposal bytes change', ()
   const proposedEdited = files.map((file) => file.path === proposal.proposed?.path ? { ...file, hash: hash('edited proposed') } : file);
   assert.throws(() => planAction(loadWorkspace(proposedEdited, 'new', 'northstar'), input, human, Date.now(), 'test'),
     (error) => error instanceof WorkspaceError && error.code === 'stale_base');
+});
+
+test('board moves save sparse order and keep the proposal, dependency, and verification gates', () => {
+  const ws = fixture();
+  const draft = ws.tasks.find(({ id }) => id === 'task-retry-metrics')!;
+  const linked = ws.tasks.find(({ id }) => id === 'task-retry-routing')!;
+  const move = (task = draft, stage = task.status, before?: string) =>
+    planAction(ws, { type: 'move-task', task: task.id, base: task.hash, stage, before }, human, Date.now(), 'drag');
+  const ordered = move(draft, 'draft', linked.id);
+  assert.equal(ordered.edits.length, 1);
+  assert.match(ordered.edits[0].text, /^order: 0$/m);
+  assert.match(move(draft, 'ready').edits[0].text, /^status: ready$/m);
+  assert.throws(() => move(linked, 'ready'), (error) => error instanceof WorkspaceError && error.code === 'proposal_required');
+  assert.throws(() => move(draft, 'doing'), (error) => error instanceof WorkspaceError && error.code === 'not_ready');
+  assert.throws(() => move(draft, 'review'), (error) => error instanceof WorkspaceError && error.code === 'checks_required');
+  assert.throws(() => move(draft, 'done'), (error) => error instanceof WorkspaceError && error.code === 'validation_failed');
+});
+
+test('connected add and rename edit only the diagram block and keep its YAML comments', () => {
+  const initial = fixture().diagrams[0];
+  const source = initial.text.replace('direction: LR', 'direction: LR # keep layout');
+  const input = files.map((file) => file.path === initial.path ? { ...file, text: source, hash: hash(source) } : file);
+  const ws = loadWorkspace(input, 'diagram', 'northstar');
+  const base = ws.diagrams[0].hash;
+  const add = { type: 'edit-node', target: initial.id, base, text: 'Delivery receipts', connection: { anchor: 'worker', side: 'right' } };
+  const edit = planAction(ws, add, human, Date.now(), 'receipt').edits[0];
+  const { doc } = readDocument({ ...edit, hash: hash(edit.text) });
+  const added = readDiagram(doc);
+  assert.equal(added.model.nodes.at(-1)?.text, 'Delivery receipts');
+  assert.deepEqual(added.model.nodes.at(-1)?.meta?.athenaPlacement, { anchor: 'worker', side: 'right' });
+  assert.deepEqual(added.model.edges.at(-1), { id: 'edge-receipt', from: 'worker', to: 'node-receipt' });
+  assert.match(edit.text, /# keep layout/);
+  assert.match(edit.text, /How platform events reach the analytics pipeline\./);
+  const updated = loadWorkspace(input.map((item) => item.path === edit.path ? doc : item), 'after', 'northstar');
+  assert.throws(() => planAction(updated, add, human, Date.now(), 'again'), (error) => error instanceof WorkspaceError && error.code === 'stale_base');
+  const renamed = planAction(updated, { type: 'edit-node', target: doc.id, base: doc.hash, text: 'Receipts', node: 'node-receipt' }, human, Date.now(), 'rename');
+  assert.match(renamed.edits[0].text, /text: Receipts/);
+  assert.throws(() => planAction(ws, add, agent, Date.now(), 'agent'), (error) => error instanceof WorkspaceError && error.code === 'proposal_required');
 });

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Clipboard, Columns2, PanelRightOpen, Plus, X } from 'lucide-react';
+import { Clipboard, Columns2, PanelRightOpen, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -15,8 +15,8 @@ type DiagramVersion = 'current' | 'proposed' | 'before';
 export function App() {
   const { workspace, refresh, apply, saving, connectionError, actionError, dismissError } = useWorkspace();
   const [screen, setScreen] = useState<Screen>('diagram');
-  const [inspector, setInspector] = useState(true);
-  const [version, setVersion] = useState<DiagramVersion>('proposed');
+  const [inspector, setInspector] = useState(false);
+  const [version, setVersion] = useState<DiagramVersion>('current');
   const [selected, setSelected] = useState<string | null>(null);
   const [diagramId, setDiagramId] = useState<string>();
   const [noteId, setNoteId] = useState<string>();
@@ -57,10 +57,11 @@ export function App() {
   function navigate(next: Screen, id?: string) {
     setScreen(next);
     dismissError();
-    if (next === 'diagram' && id) {
-      setDiagramId(id);
+    if (next === 'diagram') {
+      if (id) setDiagramId(id);
       setProposalId(undefined);
       setSelected(null);
+      setInspector(false);
       setVersion('current');
     }
     if (next === 'notes' && id) setNoteId(id);
@@ -100,13 +101,12 @@ export function App() {
                 <div className="editor-toolbar">
                   <span>Diagrams {diagram && <><span className="crumb-divider">/</span> <strong>{diagram.title}</strong></>}</span>
                   <div className="toolbar-actions">
-                    {!inspector && proposal && <Button variant="outline" size="icon-sm" title="Show proposal" aria-label="Show proposal" onClick={() => openReview(proposal.id)}><PanelRightOpen /></Button>}
-                    {diagram && <Button variant="outline" size="sm" disabled={busy} onClick={() => { dismissError(); setNewProposal(diagram); }}><Plus />New proposal</Button>}
+                    {!inspector && proposal && <Button variant="outline" size="sm" onClick={() => openReview(proposal.id)}><PanelRightOpen />Review proposal</Button>}
                     <Button variant="outline" size="sm" onClick={() => navigate('board')}><Columns2 />Task board</Button>
                   </div>
                 </div>
                 {diagram && original && activeDiagram ? <>
-                  <div className="editor-heading">
+                  <div className="editor-heading diagram-heading">
                     <div><h1>{diagram.title}</h1>{diagram.description && <p>{diagram.description}</p>}</div>
                     {comparing && <ToggleGroup type="single" variant="outline" spacing={0} value={activeVersion} onValueChange={(value) => {
                       if (value === 'current' || value === 'proposed' || value === 'before') { setVersion(value); setSelected(null); }
@@ -116,8 +116,13 @@ export function App() {
                       <ToggleGroupItem value="proposed" aria-label="Proposed diagram">Proposed</ToggleGroupItem>
                     </ToggleGroup>}
                   </div>
-                  <DiagramCanvas key={diagram.id} id="diagram-canvas" current={original} visible={activeDiagram}
-                    showChanges={activeVersion === 'proposed'} selected={selected} onSelect={setSelected} />
+                  <DiagramCanvas key={diagram.id + ':' + activeVersion} id="diagram-canvas" current={original} visible={activeDiagram}
+                    version={activeVersion} showChanges={activeVersion === 'proposed'} selected={selected} onSelect={setSelected}
+                    editing={activeVersion === 'current' ? {
+                      base: diagram.hash, saving: busy,
+                      save: (change) => apply({ type: 'edit-node', target: diagram.id, ...change }),
+                      propose: () => { dismissError(); setNewProposal(diagram); },
+                    } : undefined} />
                 </> : <div className="workspace-start"><h1>No diagram available</h1><p>Open a valid Markdown diagram from the project.</p></div>}
               </>
             )}

@@ -2,7 +2,7 @@
 
 Status: draft v0.2 (pre-implementation, full 1.0 scope). This document defines the on-disk contract, the protocols and the agent APIs. The product behaviour it implements is in [PRD.md](PRD.md), and the code structure is in [architecture.md](architecture.md). Schema version: **1**.
 
-The [live workspace](../README.md#open-athena) implements the proposal, claim, and verification loop with the shared Node filesystem adapter. It supports whole-diagram review for one existing target at a time. It edits the managed diagram block and refuses an outdated proposal. The native adapter, per-element merge, and full production interface remain listed below.
+The [live workspace](../README.md#open-athena) implements the proposal, claim, and verification loop with the shared Node filesystem adapter. Board drops persist sparse task order with the same readiness and verification checks as the task controls. Direct human node edits update the managed diagram block. Connected nodes use a relative placement hint in their `meta` map. A node deliberately placed at a canvas coordinate gets a pinned override. Whole-diagram review supports one existing target at a time and refuses an outdated proposal. The native adapter, per-element merge, and full production interface remain listed below.
 
 Normative words: **must**, **should** and **may**.
 

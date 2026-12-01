@@ -9,7 +9,9 @@ export const stageLabels: Record<TaskStage, string> = {
 
 export const docId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/);
 export const hashValue = z.string().regex(/^sha256:[a-f0-9]{64}$/);
-const elementId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
+export const elementId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
+export const nodeSides = ['left', 'right', 'top', 'bottom'] as const;
+export type NodeSide = (typeof nodeSides)[number];
 const docType = z.enum(['project', 'diagram', 'proposal', 'task', 'doc', 'run', 'settings']);
 const metadata = z.object({
   schema: z.literal(1),
@@ -53,13 +55,17 @@ const settingsMetadata = z.object({
 });
 const diagramNode = z.looseObject({
   id: elementId, type: z.string().min(1), text: z.string().trim().min(1).max(300),
-  meta: z.looseObject({ description: z.string().optional() }).optional(),
+  meta: z.looseObject({
+    description: z.string().optional(),
+    athenaPlacement: z.object({ anchor: elementId, side: z.enum(nodeSides) }).optional(),
+  }).optional(),
 });
 const diagramEdge = z.looseObject({ id: elementId, from: elementId, to: elementId, label: z.string().optional() });
 const diagramSchema = z.looseObject({
   version: z.literal(1), kind: z.enum(['architecture', 'flowchart', 'mindmap', 'state']),
   direction: z.enum(['TB', 'LR', 'radial']).default('LR'),
   nodes: z.array(diagramNode), edges: z.array(diagramEdge),
+  overrides: z.array(z.looseObject({ id: elementId, x: z.number().optional(), y: z.number().optional(), pinned: z.boolean().optional() })).optional(),
 }).superRefine((model, ctx) => {
   const nodes = new Set(model.nodes.map(({ id }) => id));
   const ids = new Set([...model.nodes, ...model.edges].map(({ id }) => id));
@@ -143,6 +149,33 @@ export function setDiagramModel(text: string, model: unknown) {
   const span = diagramSpan(text);
   const yaml = stringify(diagramSchema.parse(model)).trimEnd().replace(/\n/g, span.eol);
   return text.slice(0, span.begin) + yaml + text.slice(span.begin + span.raw.length);
+}
+
+type DiagramNodeEdit =
+  | { index: number; text: string }
+  | { node: DiagramNode; edge?: Diagram['edges'][number]; position?: { x: number; y: number } };
+
+export function editDiagramNode(text: string, change: DiagramNodeEdit) {
+  const span = diagramSpan(text);
+  const yaml = parseDocument(span.raw);
+  if (yaml.errors.length) throw new Error('Invalid diagram model');
+  if ('index' in change) {
+    const label = yaml.getIn(['nodes', change.index, 'text'], true);
+    if (!isScalar(label)) throw new Error('Could not locate the node label');
+    label.value = change.text;
+  } else {
+    function append(key: string, entry: unknown) {
+      const sequence = yaml.get(key, true);
+      if (isSeq(sequence)) sequence.add(yaml.createNode(entry));
+      else yaml.set(key, [entry]);
+    }
+    append('nodes', change.node);
+    if (change.edge) append('edges', change.edge);
+    if (change.position) append('overrides', { id: change.node.id, pinned: true, ...change.position });
+  }
+  diagramSchema.parse(yaml.toJS());
+  const model = yaml.toString({ lineWidth: 0 }).trimEnd().replace(/\n/g, span.eol);
+  return text.slice(0, span.begin) + model + text.slice(span.begin + span.raw.length);
 }
 
 export function editFields(text: string, fields: Record<string, unknown>) {

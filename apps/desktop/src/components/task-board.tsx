@@ -7,7 +7,8 @@ import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { contextPack, stageLabels, stages, type Check as RunCheck, type Task, type Workspace } from '../../../../packages/core/src/workspace.ts';
+import { Kanban } from '@/components/kanban';
+import { contextPack, stageLabels, type Check as RunCheck, type Task, type TaskStage, type Workspace } from '../../../../packages/core/src/workspace.ts';
 import { availableToClaim, blockedBy, canVerify, claimExpired, latestRun, verificationSteps, type Action } from '../../../../packages/core/src/workflow.ts';
 
 type Saver = (action: Action) => Promise<string | null>;
@@ -19,7 +20,7 @@ export function TaskBoard({ workspace, selectedId, selectedDiagram, onSelect, on
 }) {
   const [packOpen, setPackOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [runTask, setRunTask] = useState<Task | null>(null);
+  const [runTask, setRunTask] = useState<{ task: Task; before?: string } | null>(null);
   const [copyStatus, setCopyStatus] = useState('');
   const tasks = workspace.tasks;
   const selected = tasks.find(({ id }) => id === selectedId) ?? tasks.find(({ status }) => status === 'doing' || status === 'review') ??
@@ -36,6 +37,17 @@ export function TaskBoard({ workspace, selectedId, selectedDiagram, onSelect, on
     catch { setCopyStatus('Select the text to copy it.'); }
   }
 
+  async function move(task: Task, stage: TaskStage, before: string | undefined, keyboard: boolean) {
+    onSelect(task.id);
+    if (stage === 'review' && task.status === 'doing' && task.claim) {
+      clearError();
+      setRunTask({ task, before });
+      return;
+    }
+    await onAction({ type: 'move-task', task: task.id, base: task.hash, stage, before });
+    if (keyboard) requestAnimationFrame(() => document.getElementById('kanban-' + task.id)?.focus({ preventScroll: true }));
+  }
+
   return (
     <>
       <div className="editor-toolbar">
@@ -45,21 +57,9 @@ export function TaskBoard({ workspace, selectedId, selectedDiagram, onSelect, on
           <Button size="sm" onClick={() => { clearError(); setCreating(true); }}><Plus />New task</Button>
         </div>
       </div>
-      <div className="editor-heading"><div><h1>Task board</h1><p>Approve work, hand it off, and verify the results.</p></div></div>
+      <div className="editor-heading board-heading"><div><h1>Task board</h1><p>Drag cards to reorder or move them between stages.</p></div></div>
       <div className="board-body">
-        <div className="board-columns" aria-label="Tasks by status">
-          {stages.map((stage) => {
-            const items = tasks.filter(({ status }) => status === stage).sort((a, b) => a.order - b.order);
-            return <section className="board-column" key={stage} aria-label={stageLabels[stage]}>
-              <h2><Circle className="stage-dot" data-stage={stage} />{stageLabels[stage]}<span>{items.length}</span></h2>
-              {items.map((task) => (
-                <Button variant="outline" className="task-card" aria-pressed={selected?.id === task.id} key={task.id} onClick={() => onSelect(task.id)}>
-                  <strong>{task.title}</strong><span>{task.priority} priority{task.claim && ' · ' + task.claim.by}</span>
-                </Button>
-              ))}
-            </section>;
-          })}
-        </div>
+        <Kanban workspace={workspace} selected={selected?.id} disabled={saving} onSelect={onSelect} onMove={move} />
         {selected && <section className="task-detail" aria-labelledby="selected-task-title">
           <div className="task-detail-top"><div><h2 id="selected-task-title">{selected.title}</h2><code>{selected.id}</code></div>
             <Badge variant="secondary" className="stage-badge" data-stage={selected.status}>{stageLabels[selected.status]}</Badge></div>
@@ -93,7 +93,7 @@ export function TaskBoard({ workspace, selectedId, selectedDiagram, onSelect, on
             {availableToClaim(workspace, selected) &&
               <Button disabled={saving} onClick={() => void onAction({ type: 'claim', task: selected.id, base: selected.hash })}>Claim task</Button>}
             {selected.status === 'doing' && selected.claim && <>
-              <Button onClick={() => { clearError(); setRunTask(selected); }}>Record run</Button>
+              <Button onClick={() => { clearError(); setRunTask({ task: selected }); }}>Record run</Button>
               <Button variant="outline" disabled={saving} onClick={() => void onAction({ type: 'release', task: selected.id, base: selected.hash })}>Release claim</Button>
             </>}
             {selected.status === 'review' && <Button disabled={saving || !canVerify(workspace, selected)}
@@ -114,7 +114,7 @@ export function TaskBoard({ workspace, selectedId, selectedDiagram, onSelect, on
         if (id) onSelect(id);
         return id;
       }} />}
-      {runTask && <RecordRun {...formProps} task={runTask} onClose={() => setRunTask(null)} />}
+      {runTask && <RecordRun {...formProps} {...runTask} onClose={() => setRunTask(null)} />}
     </>
   );
 }
@@ -145,14 +145,14 @@ function NewTask({ diagram, onClose, onSave, saving, error }: FormState & { diag
   </Dialog>;
 }
 
-function RecordRun({ task, onClose, onSave, saving, error }: FormState & { task: Task }) {
+function RecordRun({ task, before, onClose, onSave, saving, error }: FormState & { task: Task; before?: string }) {
   const [summary, setSummary] = useState('');
   const [results, setResults] = useState<Record<string, RunCheck['result']>>({});
   const steps = verificationSteps(task);
   const outcomes = [{ value: 'passed', label: 'Pass' }, { value: 'failed', label: 'Fail' }, { value: 'not-run', label: 'Not run' }] as const;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (await onSave({ type: 'record-run', task: task.id, base: task.hash, summary,
+    if (await onSave({ type: 'record-run', task: task.id, base: task.hash, summary, before,
       checks: steps.map((step) => ({ step, result: results[step] ?? 'not-run' })) })) onClose();
   }
 

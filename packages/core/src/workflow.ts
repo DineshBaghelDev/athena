@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { appendFrontmatterLinks, appendMarkdown, checkSchema, diagramDiff, docId, editFields, hashValue, makeMarkdown, readDiagram, readDocument, replaceDiagram, setDiagramModel, type Source, type Task, type Workspace } from './workspace.ts';
+import { appendFrontmatterLinks, appendMarkdown, checkSchema, diagramDiff, docId, editDiagramNode, editFields, elementId, hashValue, makeMarkdown, nodeSides, readDiagram, readDocument, replaceDiagram, setDiagramModel, stages, type Source, type Task, type TaskStage, type Workspace } from './workspace.ts';
 
 export const actorName = z.string().trim().min(1).max(80).regex(/^[^\p{C}]+$/u);
 const titleText = z.string().trim().min(1).max(150);
@@ -13,7 +13,13 @@ export const actionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('claim'), ...taskKey }),
   z.object({ type: z.literal('release'), ...taskKey }),
   z.object({ type: z.literal('verify'), ...taskKey }),
-  z.object({ type: z.literal('record-run'), ...taskKey, summary: noteText, checks: z.array(checkSchema).min(1).max(100) }),
+  z.object({ type: z.literal('move-task'), ...taskKey, stage: z.enum(stages), before: docId.optional() }),
+  z.object({ type: z.literal('record-run'), ...taskKey, summary: noteText, checks: z.array(checkSchema).min(1).max(100), before: docId.optional() }),
+  z.object({
+    type: z.literal('edit-node'), target: docId, base: hashValue, text: z.string().trim().min(1).max(300),
+    node: elementId.optional(), connection: z.object({ anchor: elementId, side: z.enum(nodeSides) }).optional(),
+    position: z.object({ x: z.number().min(-100_000).max(100_000), y: z.number().min(-100_000).max(100_000) }).optional(),
+  }),
   z.object({
     type: z.literal('propose'), target: docId, base: hashValue, title: titleText, summary: noteText, task: docId.optional(),
     content: z.union([z.object({ text: z.string().min(1).max(300_000) }), z.object({ model: z.record(z.string(), z.unknown()) })]),
@@ -87,7 +93,6 @@ export function canVerify(workspace: Workspace, task: Task) {
 }
 
 function readiness(workspace: Workspace, task: Task, approving?: string) {
-  requireThat(task.status === 'draft', 'invalid_status', 'The task must be in Draft.');
   requireThat(task.title && task.acceptance.length, 'validation_failed', 'Add acceptance criteria before moving the task to Ready.');
   if (workspace.settings.task_rules?.require_scope) {
     requireThat(task.scope?.paths?.length, 'validation_failed', 'This workspace requires a file scope for Ready tasks.');
@@ -114,13 +119,64 @@ function readiness(workspace: Workspace, task: Task, approving?: string) {
 function checkActor(workspace: Workspace, action: Action, actor: Actor) {
   if (actor.kind === 'human') return;
   requireThat(workspace.settings.write_policy?.mode !== 'read-only', 'policy_denied', 'This workspace is read-only for agents.');
-  requireThat(!['approve', 'request-changes', 'verify', 'ready'].includes(action.type), 'policy_denied', 'This decision belongs to a human reviewer.');
+  requireThat(!['approve', 'request-changes', 'verify', 'ready', 'move-task'].includes(action.type), 'policy_denied', 'This decision belongs to a human reviewer.');
+  requireThat(action.type !== 'edit-node', 'proposal_required', 'Agents submit diagram edits through proposals.');
+}
+
+export function stageTasks(workspace: Workspace, stage: TaskStage) {
+  return workspace.tasks.filter((task) => task.status === stage).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+}
+
+function placeTask(workspace: Workspace, task: Task, stage: TaskStage, before: string | undefined, fields: Record<string, unknown>) {
+  const column = stageTasks(workspace, stage);
+  const siblings = column.filter(({ id }) => id !== task.id);
+  const index = before === undefined ? siblings.length : siblings.findIndex(({ id }) => id === before);
+  requireThat(index >= 0, 'stale_base', 'That drop target moved. Try dropping the card again.');
+  if (task.status === stage && column[index]?.id === task.id) return [];
+
+  const previous = siblings[index - 1]?.order;
+  const next = siblings[index]?.order;
+  const order = previous === undefined ? (next ?? 2000) - 1000 : next === undefined ? previous + 1000 : Math.floor((previous + next) / 2);
+  if (Number.isSafeInteger(order) && (previous === undefined || previous < order) && (next === undefined || order < next)) {
+    return [set(task, editFields(task.text, { ...fields, order }))];
+  }
+
+  siblings.splice(index, 0, task);
+  return siblings.flatMap((entry, offset) => {
+    const order = (offset + 1) * 1000;
+    if (entry.id === task.id) return [set(task, editFields(task.text, { ...fields, order }))];
+    return entry.order === order ? [] : [set(entry, editFields(entry.text, { order }))];
+  });
 }
 
 export function planAction(workspace: Workspace, input: unknown, actor: Actor, now: number, nonce: string): WritePlan {
   const action = actionSchema.parse(input);
   checkActor(workspace, action, actor);
   const timestamp = new Date(now).toISOString();
+  const claim = () => ({ by: actor.name, session: nonce, since: timestamp,
+    expires: new Date(now + (workspace.settings.claims?.lease_minutes ?? 120) * 60_000).toISOString() });
+
+  if (action.type === 'edit-node') {
+    const diagram = workspace.diagrams.find(({ id }) => id === action.target);
+    requireThat(diagram, 'not_found', 'The diagram could not be found.');
+    requireHash(diagram, action.base);
+    if (action.node) {
+      const index = diagram.model.nodes.findIndex(({ id }) => id === action.node);
+      requireThat(index >= 0, 'not_found', 'The node could not be found.');
+      const text = diagram.model.nodes[index].text === action.text ? diagram.text : editDiagramNode(diagram.text, { index, text: action.text });
+      return { id: action.node, edits: text === diagram.text ? [] : [set(diagram, text)] };
+    }
+    const connection = action.connection;
+    requireThat(!connection || diagram.model.nodes.some(({ id }) => id === connection.anchor), 'not_found', 'The node to connect from could not be found.');
+    const id = 'node-' + nonce;
+    const kind = { architecture: 'service', flowchart: 'process', mindmap: 'topic', state: 'state' } as const;
+    const text = editDiagramNode(diagram.text, {
+      node: { id, text: action.text, type: kind[diagram.model.kind], ...(connection ? { meta: { athenaPlacement: connection } } : {}) },
+      edge: connection ? { id: 'edge-' + nonce, from: connection.anchor, to: id } : undefined,
+      position: connection ? undefined : action.position,
+    });
+    return { id, edits: [set(diagram, text)] };
+  }
 
   if (action.type === 'create-task') {
     const id = 'task-' + nonce;
@@ -203,15 +259,29 @@ export function planAction(workspace: Workspace, input: unknown, actor: Actor, n
   const update = (fields: Record<string, unknown>): WritePlan => ({ id: task.id, edits: [set(task, editFields(task.text, fields))] });
 
   switch (action.type) {
+    case 'move-task': {
+      if (action.before === task.id) return { id: task.id, edits: [] };
+      let fields: Record<string, unknown> = {};
+      if (task.status !== action.stage) {
+        fields = { status: action.stage, claim: null };
+        if (action.stage === 'ready') readiness(workspace, task);
+        if (action.stage === 'doing') {
+          requireThat(task.status === 'review' ? !blockedBy(workspace, task).length : availableToClaim(workspace, task, now),
+            'not_ready', 'Move an approved, unblocked task to In progress.');
+          fields.claim = claim();
+        }
+        if (action.stage === 'review') throw new WorkspaceError('checks_required', 'Record passing checks before moving to Review.');
+        if (action.stage === 'done') requireThat(canVerify(workspace, task), 'validation_failed', 'Move a task to Done from Review after its checks pass.');
+      }
+      return { id: task.id, edits: placeTask(workspace, task, action.stage, action.before, fields) };
+    }
     case 'ready':
+      requireThat(task.status === 'draft', 'invalid_status', 'The task must be in Draft.');
       readiness(workspace, task);
       return update({ status: 'ready' });
     case 'claim':
       requireThat(availableToClaim(workspace, task, now), 'not_ready', 'Only an unblocked Ready task or a task with an expired claim can be claimed.');
-      return update({ status: 'doing', claim: {
-        by: actor.name, session: nonce, since: timestamp,
-        expires: new Date(now + (workspace.settings.claims?.lease_minutes ?? 120) * 60_000).toISOString(),
-      } });
+      return update({ status: 'doing', claim: claim() });
     case 'release':
       requireThat(task.status === 'doing' && task.claim, 'invalid_status', 'There is no active claim to release.');
       requireThat(actor.kind === 'human' || task.claim.by === actor.name, 'policy_denied', 'Only the claimant or a human can release this claim.');
@@ -233,7 +303,7 @@ export function planAction(workspace: Workspace, input: unknown, actor: Actor, n
         agent: actor.name, started: task.claim.since, ended: timestamp,
         outcome: passed ? 'ready-for-review' : 'failed', verify: action.checks,
       }, action.summary));
-      return { id, edits: [run, ...(passed ? update({ status: 'review', claim: null }).edits : [])] };
+      return { id, edits: [run, ...(passed ? placeTask(workspace, task, 'review', action.before, { status: 'review', claim: null }) : [])] };
     }
   }
 }

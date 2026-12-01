@@ -46,3 +46,13 @@ The desktop rendering was compared with the design concept at 1536 × 1024. The 
 | Review history and concurrent refresh | Submitted a diagram removal through the CLI. Approved it in one tab while a second tab was refreshing, then inspected the removed node in the saved Before view and confirmed it was absent from Current. |
 
 The test used a separate writable workspace. The default Northstar project was left at its initial review state.
+
+## 2026-12-01: Direct canvas editing and Kanban
+
+| Check | Result |
+| --- | --- |
+| Pointer drag | Reordered cards within Draft and Done, moved a task from Draft through Ready and In progress, and opened the run form by dropping it into Review. After reporting the check, dropped the task into Done. The same-column order updated immediately and was still present after reload. |
+| Keyboard and gates | Used Space and the arrow keys to move a task into Ready. A linked task with an open proposal stayed in Draft and showed the reason after a refused drop. |
+| Canvas | Added a connected node from a directional control and confirmed immediate label focus. Renamed a node inline and added a standalone node by double-clicking the pane. Adding in view kept existing nodes stationary. An offscreen insertion moved the camera only far enough to show the input, and Escape canceled the draft. |
+| Layout | Before, Done was clipped at 910 × 678. All five columns now fit at that size. At 390 × 844 the board scrolls inside its own region, and the canvas add and cancel controls worked. The browser reported no errors or warnings in the isolated run. |
+| Tests and build | All nine tests and the strict TypeScript/Vite build passed. |

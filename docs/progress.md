@@ -10,6 +10,7 @@ Updated: 2026-12-01
 - PRD v2.1 and spec v0.2: full 1.0 scope (P0–P2), project starter kit, extended feature specs (spec §13), UI component library (spec §14). Plan extended to M0–M8.
 - Northstar prototype previews parts of M0 and M2 with browser-based proposal review, a task board, a shared Markdown fixture and workflow model, a CLI and a stdio MCP server.
 - The browser, CLI, and stdio server now share a writable Markdown workspace. The working slice includes proposal creation and review, task creation and claims, context packs, reported checks, and verification. It covers parts of M2-02 through M2-11 and the whole-diagram review path.
+- Kanban cards move between columns and reorder within them with pointer or keyboard input. The diagram opens on Current and supports inline directional creation, placement on blank canvas, and renaming. These cover the drag portion of M2-01 and the directional creation portion of M3.
 
 ## Active
 
