@@ -1,6 +1,10 @@
 # Athena — Product Requirements Document
 
-**Version:** 2.0 | **Platform:** Windows and macOS | **Status:** Proposed | **Product:** Athena, an agentic coding planner
+**Version:** 2.1 | **Platform:** Windows and macOS | **Status:** Proposed | **Product:** Athena, an agentic coding planner
+
+**Release scope:** every feature in this document ships in Athena 1.0. P0, P1 and P2 labels show build order and fallback priority only, not deferral.
+
+> **v2.1:** all P1 and P2 features are now in the 1.0 scope. Added the project starter kit (§6.5), a multi-agent coordination view (§14.6), verification runs (§10.5) and GitHub linking. Specs are completed in `technical-spec.md`.
 
 > **What changed from v1.0.** The product is now built around one idea: it is the *shared visual workspace where humans and coding agents plan, agree and hand off work*. The four editors are still here, but they now serve a controlled loop (shape → propose → review → approve → execute → verify). New in v2: agent-authored proposals with visual diffs, element-level anchors and review threads, an attention inbox for agent questions, approval gates and task claims for parallel agents, run records, scoped context packs, system-design diagram kinds (architecture, data model, sequence), traceability and a reordered delivery plan that ships the agent loop early. The Markdown-only storage contract has not changed.
 
@@ -113,6 +117,38 @@ A focused mode that steps through inbox items one at a time. It shows a side-by-
 ### 6.4 Live activity (P1)
 - An activity panel built from file-watcher events and Git status. It shows which files and elements changed, who made the change (inferred from proposal, claim or run metadata when available) and a semantic summary such as "added 2 nodes, relabelled 1 edge".
 - **"Since you last looked."** This compares each open document with the version that existed when the user last focused it. The data is held in memory, or taken from Git HEAD after a restart.
+
+### 6.5 Project starter kit (P0)
+`athena init`, or **New project** in the app, sets up a repository for agentic development in one step.
+
+**Detect.** Athena reads the folder to infer the stack (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, Tauri or Godot markers), the test command, whether Git exists and which agent files exist (`AGENTS.md`, `CLAUDE.md`, `.mcp.json`). If something can't be inferred, it asks at most three short questions: one-line product purpose, primary stack, and any hard constraints.
+
+**Generate** (a preview is shown first and the user confirms):
+
+| Output | Content |
+|---|---|
+| `.athena/project.md`, `.athena/settings.md` | Workspace identity, default board, write policy. |
+| `.athena/docs/brief.md` | Product brief: purpose, constraints, assumptions, handoff. Replaces a hand-made `context/README.md`. |
+| `.athena/docs/PRD.md`, `technical-spec.md`, `architecture.md` | Templates. An existing PRD found in the repo can be imported, and the original is archived to `.athena/docs/archive/`. |
+| `.athena/docs/decisions/` | ADR folder. Decisions also come from answered agent questions (§11.5). Replaces a hand-made `decisions.md`. |
+| `AGENTS.md` and `CLAUDE.md` | The marked Athena section (§14.4) plus **project rules**: scope and YAGNI, where-things-are map, verification, Git workflow, documentation lookup policy. Rules are kept identical in both files (see below). |
+| `.gitignore`, `.gitattributes` | Stack-specific entries. Existing files are merged, never replaced. |
+| MCP config | Snippets for Claude Code (`.mcp.json`) and Codex. Written only with confirmation. |
+| Git | `git init` if missing and an initial commit, **only when the user ticks the option**. Uses the user's configured identity. |
+
+**Progress and audit are live views, not files.** Athena replaces hand-maintained progress and audit files with:
+- a **Progress** view: completed, active and deferred work from the board and milestones, known limitations from tasks labelled `limitation`, and the next action (the top Ready task)
+- an **Audit** view: verification results aggregated from run records.
+
+Both can be exported to Markdown on demand, for example `progress.md` in a PR.
+
+**Kits.** The default kit is "Agentic project" (above). Users can save any project setup as a custom kit in `.athena/templates/kits/<name>.md` and reuse it across projects through a user-chosen kits folder.
+
+**Rules sync.** Athena keeps `AGENTS.md` and `CLAUDE.md` project-rule sections identical. When one changes, validation flags the drift and offers a one-click sync in either direction.
+
+**Existing projects.** Init on a project that already has `context/`, `docs/decisions.md`, `docs/progress.md` or `audit/` offers to import them: the brief becomes a doc, decision rows become ADRs, progress items become tasks, and audit entries become run records. Originals are left in place unless the user removes them.
+
+**Acceptance criteria:** init on an empty folder produces a working workspace, agent files and an optional first commit in under 30 seconds, with at most three questions. Init on an existing repo never overwrites a file without showing a diff.
 
 ---
 
@@ -353,6 +389,7 @@ This layer is the product's main differentiator.
 - An agent identity (`agent:<name>`) is passed in each MCP session configuration and recorded on proposals, claims, threads and runs. It is not authentication. It is attribution for the human reviewer.
 
 ### 14.4 Integration kits (P0 basic, P1 extended)
+- The project starter kit (§6.5) runs this as part of init. It is also available on its own for existing workspaces.
 - A user-triggered setup generates or updates:
   - an **explicitly marked Athena section** in `AGENTS.md` and, if present, `CLAUDE.md`, without replacing existing instructions;
   - MCP client configuration snippets for Claude Code, Codex and generic MCP clients, shown for the user to apply or written only with confirmation.
@@ -368,7 +405,8 @@ This layer is the product's main differentiator.
 
 ### 14.6 P2
 - Architecture and code drift detection (§13).
-- Multi-agent coordination dashboards, such as a timeline of claims, runs and collisions, and optional team collaboration through Git. Both must stay compatible with the Markdown-only storage contract.
+- **Agents view.** A timeline of claims, runs, proposals and questions per agent, built from those records. It shows active claims with lease countdowns, scope collisions, blocked agents waiting on answers, and throughput (tasks reaching Review per agent per day). It is derived only and stores nothing new.
+- **Team collaboration through Git.** Athena understands Markdown merge conflicts in `.athena/` files. When Git leaves conflict markers in a managed file, Athena offers a semantic 3-way merge using the conflict sides, and writes a clean file. Claims carry `by` and `host`, so teammates' agents are visible.
 
 ---
 
@@ -646,17 +684,18 @@ These are proposed choices. Compatibility, incremental-layout stability, semanti
 
 ## 18. Delivery sequence
 
-The order puts the **agent loop** in front of users early, because it is the differentiator. Editors deepen afterwards.
+All steps are in the 1.0 release scope. The order is the build order. It puts the **agent loop** first because everything else depends on it.
 
 1. **Foundation:** workspace shell, file schemas, shared core library, filesystem layer, validation, external-change handling and conflict rules.
-2. **Agent loop thin slice:** tasks and board (with the Ready gate and claims), docs editor, CLI/MCP read and task operations, context packs, run records, `AGENTS.md` integration. *Exit test:* an agent completes `next_task → claim → context → record_run → Review` with no copy-paste.
+2. **Agent loop thin slice:** tasks and board (with the Ready gate and claims), docs editor, CLI/MCP read and task operations, context packs, run records, project starter kit and `AGENTS.md`/`CLAUDE.md` integration. *Exit test:* an agent completes `next_task → claim → context → record_run → Review` with no copy-paste.
 3. **Diagram editor:** flowchart, architecture and mind map; directional creation, automatic sizing, stable incremental layout, source view, templates, anchors and copy reference.
 4. **Collaboration:** proposals with semantic visual diff and per-element accept, review threads, questions inbox, attention inbox and review mode, `create_plan`.
 5. **Layout editor:** nested containers, directional insertion, split, component palette, templates and responsive preview, all participating in proposals and diffs.
-6. **Depth (P1):** data model, sequence and state diagrams, component states, screen flow map, scopes and collision warnings, traceability and coverage, live activity, deep links, `focus`/`highlight`, integration kit helpers and plan import.
-7. **Hardening:** Windows/macOS packaging, performance benchmarks, recovery and fault-injection tests, accessibility audit and usability polish.
+6. **Depth (P1):** data model, sequence and state diagrams, component states, screen flow map, scopes and collision warnings, traceability and coverage, live activity, deep links, `focus`/`highlight`, integration kit helpers, plan import, design tokens, assisted workflows, GitHub linking and agent CLI launch.
+7. **Advanced (P2):** API contracts, drift detection, verification runs, Agents view and Git conflict merge.
+8. **Hardening:** Windows/macOS packaging, performance benchmarks, recovery and fault-injection tests, accessibility audit and usability polish.
 
-## 19. MVP exclusions
+## 19. 1.0 exclusions
 
 Cloud sync, accounts and authentication, team billing, real-time collaboration, proprietary binary project formats, full Figma-style visual design, production code generation guarantees, a built-in autonomous coding agent, automatic Git commits and branches, elaborate analytics dashboards and unrestricted terminal automation.
 
