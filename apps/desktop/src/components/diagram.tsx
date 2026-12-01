@@ -5,7 +5,7 @@ import {
 } from '@xyflow/react';
 import { Columns3, Layers2, Minus, Plus, Radio, Settings } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { addedElements, type Diagram, type DiagramNode } from '../../../../packages/core/src/workspace.ts';
+import { diagramDiff, type Diagram, type DiagramNode } from '../../../../packages/core/src/workspace.ts';
 
 const nodeWidth = 214;
 const positions = {
@@ -28,14 +28,14 @@ const compactRoutes: Record<string, [Port, Port]> = {
   'schedule-retry': ['bottom', 'top'], 'deliver-retry': ['left', 'left'],
 };
 
-type GraphNode = Node<DiagramNode & { added: boolean; visiblePorts: Port[] }, 'system'>;
+type GraphNode = Node<DiagramNode & { change: 'added' | 'changed' | ''; visiblePorts: Port[] }, 'system'>;
 const nodeTypes = { system: SystemNode };
 
 function SystemNode({ data, selected }: NodeProps<GraphNode>) {
   const Icon = data.type === 'queue' ? Columns3 : data.type === 'external' ? Radio : data.id === 'worker' ? Settings : Layers2;
 
   return (
-    <div className="system-node" data-added={data.added} data-selected={selected}>
+    <div className="system-node" data-change={data.change} data-selected={selected}>
       {Object.entries(ports).map(([port, position]) => (
         <Fragment key={port}>
           <Handle className="system-port" id={port} position={position} type="target" data-visible={data.visiblePorts.includes(port as Port)} />
@@ -77,26 +77,40 @@ function Graph({ id, current, visible, showChanges, selected, onSelect }: GraphP
     return () => observer.disconnect();
   }, []);
 
+  const knownLayout = visible.nodes.every(({ id }) => Object.hasOwn(positions, id));
+  const layout = compact ? compactPositions : positions;
+  const columns = compact || visible.direction === 'TB' ? 2 : 3;
+  const locations = visible.nodes.map(({ id }, index) => knownLayout ? layout[id as keyof typeof layout] : {
+    x: (index % columns) * 270, y: Math.floor(index / columns) * 142,
+  });
+  const diagramWidth = Math.max(0, ...locations.map(({ x }) => x)) + nodeWidth;
+  const diagramHeight = Math.max(0, ...locations.map(({ y }) => y)) + 106;
+
   const fitViewport = useCallback(() => {
-    const diagramWidth = (compact ? compactPositions.api.x : positions.events.x) + nodeWidth;
     const inset = compact ? 66 : 56;
-    const zoom = Math.min(1, (size.width - inset) / diagramWidth);
-    if (zoom <= 0) return;
-    void setViewport({ x: (size.width - diagramWidth * zoom) / 2, y: Math.min(134, size.height * 0.181), zoom });
-  }, [compact, size, setViewport]);
+    if (size.width <= inset || size.height < 48) return;
+    const zoom = Math.max(0.2, Math.min(1, (size.width - inset) / diagramWidth, (size.height - 55) / diagramHeight));
+    const y = Math.max(18, Math.min(134, size.height * 0.181, size.height - diagramHeight * zoom - 24));
+    void setViewport({ x: Math.max(18, (size.width - diagramWidth * zoom) / 2), y, zoom });
+  }, [compact, size, setViewport, diagramWidth, diagramHeight]);
 
   useLayoutEffect(() => {
     if (initialized) fitViewport();
   }, [fitViewport, initialized]);
 
-  const layout = compact ? compactPositions : positions;
   const edgeRoutes = compact ? compactRoutes : routes;
-  const changes = addedElements(current, visible);
+  const changes = diagramDiff(current, visible);
   const edges: Edge[] = visible.edges.map((edge) => {
-    const [sourceHandle, targetHandle] = edgeRoutes[edge.id] ?? ['right', 'left'];
-    const added = showChanges && changes.edges.some(({ id }) => id === edge.id);
-    const focused = selected === edge.id || (selected === 'retry-route' && added);
-    const color = focused ? '#2359de' : added ? '#17834a' : '#262939';
+    const from = locations[visible.nodes.findIndex(({ id }) => id === edge.from)];
+    const to = locations[visible.nodes.findIndex(({ id }) => id === edge.to)];
+    const inferred: [Port, Port] = edge.from === edge.to ? ['right', 'bottom'] :
+      Math.abs(to.x - from.x) > Math.abs(to.y - from.y) ? (to.x >= from.x ? ['right', 'left'] : ['left', 'right']) :
+        (to.y >= from.y ? ['bottom', 'top'] : ['top', 'bottom']);
+    const [sourceHandle, targetHandle] = (knownLayout && Object.hasOwn(edgeRoutes, edge.id) ? edgeRoutes[edge.id] : undefined) ?? inferred;
+    const added = showChanges && changes.edges.added.some(({ id }) => id === edge.id);
+    const changed = showChanges && changes.edges.changed.some(({ id }) => id === edge.id);
+    const focused = selected === edge.id;
+    const color = focused || changed ? '#2359de' : added ? '#17834a' : '#262939';
     return {
       id: edge.id, source: edge.from, target: edge.to, sourceHandle, targetHandle,
       type: 'smoothstep', pathOptions: { borderRadius: 14, offset: edge.id === 'deliver-retry' ? 26 : 18 },
@@ -108,11 +122,12 @@ function Graph({ id, current, visible, showChanges, selected, onSelect }: GraphP
 
   const nodes: GraphNode[] = visible.nodes.map((node, index) => ({
     id: node.id, type: 'system',
-    position: layout[node.id as keyof typeof layout] ?? { x: 560, y: index * 120 },
+    position: locations[index],
     selected: selected === node.id,
     ariaLabel: `${node.text}, ${node.meta?.description ?? node.type}`,
     data: {
-      ...node, added: showChanges && changes.nodes.some(({ id }) => id === node.id),
+      ...node, change: showChanges && changes.nodes.added.some(({ id }) => id === node.id) ? 'added' :
+        showChanges && changes.nodes.changed.some(({ id }) => id === node.id) ? 'changed' : '',
       visiblePorts: edges.flatMap((edge) => [
         ...(edge.source === node.id ? [edge.sourceHandle as Port] : []),
         ...(edge.target === node.id ? [edge.targetHandle as Port] : []),
@@ -121,10 +136,10 @@ function Graph({ id, current, visible, showChanges, selected, onSelect }: GraphP
   }));
 
   return (
-    <div className="diagram-canvas" id={id} aria-label="Event ingestion diagram canvas" ref={container}>
+    <div className="diagram-canvas" id={id} aria-label="Diagram canvas" ref={container}>
       <ReactFlow
         nodes={nodes} edges={edges} nodeTypes={nodeTypes} onInit={() => setInitialized(true)}
-        nodesDraggable={false} nodesConnectable={false} deleteKeyCode={null} minZoom={0.34} maxZoom={1.75}
+        nodesDraggable={false} nodesConnectable={false} deleteKeyCode={null} minZoom={0.2} maxZoom={1.75}
         onNodeClick={(_, node) => onSelect(node.id)} onEdgeClick={(_, edge) => onSelect(edge.id)}
         onNodesChange={(changes) => {
           const selection = changes.find((change) => change.type === 'select' && change.selected);

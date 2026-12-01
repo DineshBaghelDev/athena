@@ -2,7 +2,7 @@
 
 Status: draft v0.2 (pre-implementation, full 1.0 scope). This document defines the on-disk contract, the protocols and the agent APIs. The product behaviour it implements is in [PRD.md](PRD.md), and the code structure is in [architecture.md](architecture.md). Schema version: **1**.
 
-The [Northstar prototype](../README.md#run-the-prototype) previews proposal review and the task lifecycle in memory. Its CLI and MCP tools read a bundled workspace and use an explicit simulated approval state. The production file writes and agent interfaces are specified below.
+The [live workspace](../README.md#open-athena) implements the proposal, claim, and verification loop with the shared Node filesystem adapter. It supports whole-diagram review for one existing target at a time. It edits the managed diagram block and refuses an outdated proposal. The native adapter, per-element merge, and full production interface remain listed below.
 
 Normative words: **must**, **should** and **may**.
 

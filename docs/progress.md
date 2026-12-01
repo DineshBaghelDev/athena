@@ -9,6 +9,7 @@ Updated: 2026-12-01
 - Repository setup: docs system, `context/`, `audit/`, `AGENTS.md`/`CLAUDE.md`, git. Public repo: https://github.com/DineshBaghelDev/athena
 - PRD v2.1 and spec v0.2: full 1.0 scope (P0–P2), project starter kit, extended feature specs (spec §13), UI component library (spec §14). Plan extended to M0–M8.
 - Northstar prototype previews parts of M0 and M2 with browser-based proposal review, a task board, a shared Markdown fixture and workflow model, a CLI and a stdio MCP server.
+- The browser, CLI, and stdio server now share a writable Markdown workspace. The working slice includes proposal creation and review, task creation and claims, context packs, reported checks, and verification. It covers parts of M2-02 through M2-11 and the whole-diagram review path.
 
 ## Active
 
@@ -22,7 +23,7 @@ Updated: 2026-12-01
 
 - The spec is a pre-implementation draft. Spikes S1–S4 may change parts of it (serialisation, layout persistence, locking, sidecar packaging).
 - Performance budgets are targets and have not been measured.
-- The prototype loads one bundled sample and keeps browser decisions in memory. Agent execution and verification outcomes are simulated. CLI and MCP run independent scenarios.
+- The browser opens a configured project with the Node adapter. Diagram review accepts one existing diagram at a time, and a stale base is refused. Layout and document authoring, native integration, and the Rust conformance suite remain outside this slice.
 
 ## Next action
 

@@ -1,47 +1,64 @@
 # Athena
 
-Plan visually with your coding agents, approve in one click, let them build in parallel, and always see what changed and why.
+Review a diagram change, hand approved work to a coding agent, and verify its results. Athena stores the workspace in Markdown files that the browser app, CLI, and MCP server share.
 
-Athena is a local-first desktop workspace (Windows and macOS) for:
-- process diagrams
-- system designs
-- quick wireframes
-- tasks with approval gates
-- docs.
+## Open Athena
 
-Agents connect through MCP or CLI, or by editing files directly. Everything is stored as Markdown in your repository.
-
-## Run the prototype
-
-Requires Node 22.18+ and pnpm. From the repository root:
+Use Node 22.18+ and pnpm. From the Athena checkout, run:
 
 ```sh
 pnpm install
 pnpm dev
 ```
 
-Open `http://127.0.0.1:5173`. Northstar opens on the **Streaming retries** proposal. Switch between **Current** and **Proposed**, then approve the change or send review feedback. Approval applies the diagram change in the session and moves the linked task to **Ready**. Open the task to view its context pack, simulate an agent claim, report demo checks, and verify it. Use the **Prototype** menu to reset the session.
+Open [Athena](http://127.0.0.1:5173/). The first launch creates Northstar in `.athena-workspaces/northstar`. This is a writable starter project. Decisions, diagrams, tasks, claims, and run reports live in its `.athena/` folder.
 
-## Try the agent tool
+1. Open **Streaming retries**. Compare **Current** and **Proposed**. Approve the proposal or save feedback.
+2. Open the linked task. Approval moves it to **Ready**. Claim it in Athena or through an agent tool, and use **View context pack** for the acceptance criteria and applied diagram.
+3. Record the results of checks you actually ran. Passing all required checks moves the task to **Review**. **Verify and mark done** is the final human decision.
+
+Use **New task** to create another Draft. **New proposal** can add a node, connect it to an existing node, and link it to a Draft task. The browser reads external Markdown changes automatically.
+
+## Connect the CLI and MCP
+
+Run these from the Athena checkout. The CLI and MCP use the same Northstar folder as the app by default.
 
 ```sh
 pnpm athena ls
-pnpm athena show diagram-ingestion
-pnpm athena task next --approved
-pnpm athena pack task-retry-routing --approved
-pnpm athena demo
+pnpm athena --agent Codex task next
+pnpm athena --agent Codex task claim task-retry-routing
+pnpm athena pack task-retry-routing
+pnpm athena --help
 ```
 
-Append `--json` for machine-readable CLI output. For MCP, run `pnpm mcp` locally or configure an MCP client to launch `node` with the absolute path to `packages/mcp/src/main.ts` as its only argument. The server exposes seven tools over stdio, including `read_document`, `read_diagram`, `next_task`, and `get_context_pack`. Read tools start from the bundled workspace. Where supported, `approved: true` previews the approved scenario for that request.
+The claim command requires a Ready task. Add `--json` for structured CLI output. The CLI can also submit a diagram proposal using a project-relative Markdown file. To report a run from the CLI, use `pnpm athena --agent Codex run record <task-id> <project-relative-report.json>` with a summary and a list of checks:
 
-The browser, CLI and MCP read the same Markdown sample. Browser changes last for the current session. CLI and MCP simulations run independently and leave the files untouched. Agent claims and run results are simulated. The Tauri host, real project writes and cross-process coordination are part of the production milestones.
+```json
+{
+  "summary": "Compared the applied diagram with the approved proposal.",
+  "checks": [
+    {
+      "step": "The exact acceptance criterion or verification instruction",
+      "result": "passed",
+      "excerpt": "Optional evidence"
+    }
+  ]
+}
+```
 
-Run `pnpm test` for the workflow and stdio checks and `pnpm build` for a type-checked production bundle.
+Results are `passed`, `failed`, or `not-run`. Failed or incomplete checks are recorded and leave the task In progress.
 
-## Docs
+For an MCP client, use `node` as the command and pass the absolute path to `packages/mcp/src/main.ts`, then `--agent` and the agent name. Add `--root` and the absolute project path if selecting another workspace. The live tools include `read_diagram`, `create_proposal`, `next_task`, `claim_task`, `get_context_pack`, and `record_run`. Pass the returned document hash as `base` when a tool requests it. Athena records results that an agent or reviewer reports.
 
-Start at [docs/README.md](docs/README.md). Product: [docs/PRD.md](docs/PRD.md). Engineering: [docs/architecture.md](docs/architecture.md), [docs/technical-spec.md](docs/technical-spec.md), [docs/implementation-plan.md](docs/implementation-plan.md).
+## Use another project
 
-## Requirements for native development
+Create a starter project with `pnpm athena init --root <folder>`, or point Athena at an existing supported `.athena/` workspace. Set `ATHENA_ROOT` before launching the browser app, and pass the same `--root` to CLI or MCP clients. In PowerShell:
 
-Node 22+, pnpm, Rust (stable), Bun (for compiling the MCP sidecar), and the Tauri v2 prerequisites for your OS.
+```powershell
+$env:ATHENA_ROOT = 'E:/Projects/northstar'
+pnpm dev
+```
+
+## Check the build
+
+Run `pnpm test` and `pnpm build`. To serve the built app locally, run `pnpm preview`. The documented next native milestone is in [docs/progress.md](docs/progress.md).

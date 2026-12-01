@@ -1,89 +1,126 @@
-import { advance, demoWorkflow, initialSession, nextTask } from '../../core/src/workflow.ts';
+import { parseArgs } from 'node:util';
+import { ZodError } from 'zod';
+import { actorName, human, nextTask, WorkspaceError, type Action } from '../../core/src/workflow.ts';
 import { contextPack } from '../../core/src/workspace.ts';
-import { loadNorthstar } from '../../fs/src/northstar.ts';
+import { initializeWorkspace, openWorkspace } from '../../fs/src/northstar.ts';
 
-const help = `Athena prototype · Northstar Markdown workspace
+const help = 'Athena · Local Markdown workspace\n\n' + [
+  'pnpm athena [--root <folder>] [--agent <name>] [--json] <command>',
+  '',
+  'init                              Create a starter workspace',
+  'ls                                List workspace documents',
+  'show <id>                         Read Markdown and its hash',
+  'validate                          Check workspace files',
+  'task next                         Find an approved task',
+  'task ready|claim|release|verify <task>',
+  'pack <task>                       Read the current scoped context',
+  'propose <diagram> <markdown>      Submit project-relative Markdown for review (--title, --summary, --task)',
+  'proposal approve <proposal>       Accept a diagram proposal as the human reviewer',
+  'proposal request-changes <proposal> <feedback>',
+  'run record <task> <json>           Report real checks from a project-relative JSON file',
+  'mcp                               Start the stdio server',
+].join('\n');
 
-Usage: pnpm athena <command> [--json]
-
-  ls                          List documents and IDs
-  show <id>                   Print the original Markdown
-  task next [--approved]      Find the next ready task in a sample state
-  pack <task> [--approved]    Print scoped Markdown context
-  demo                        Simulate approval, claiming, and verification
-  mcp                         Start the prototype stdio server
-
---approved starts an in-memory scenario with the sample proposal approved.
-The prototype commands read the bundled sample and leave files untouched.`;
-
-async function main(args: string[]) {
-  const json = args.includes('--json');
-  const approved = args.includes('--approved');
-  const [command, target, ...extra] = args.filter((arg) => arg !== '--json' && arg !== '--approved');
-  if (!command || command === 'help' || command === '--help') {
-    console.log(help);
-    return;
-  }
-  const valid = !extra.length && (
-    (['ls', 'demo', 'mcp'].includes(command) && !target && !approved) ||
-    (command === 'show' && target && !approved) || (command === 'pack' && target) ||
-    (command === 'task' && target === 'next')
-  );
-  if (!valid) {
-    console.error(help);
-    process.exitCode = 2;
-    return;
-  }
-  if (command === 'mcp') {
-    await import('../../mcp/src/main.ts');
-    return;
-  }
-
-  const workspace = await loadNorthstar();
-  const print = (value: unknown, plain: string) => console.log(json ? JSON.stringify(value, null, 2) : plain);
-  const notFound = () => {
-    console.error(`Unknown Northstar ID: ${target}`);
-    process.exitCode = 1;
-  };
-
-  switch (command) {
-    case 'ls': {
-      const list = workspace.documents.map(({ id, title, type, path, status }) => ({ id, title, type, path, status }));
-      print(list, list.map(({ id, title }) => `${id.padEnd(24)} ${title}`).join('\n'));
-      break;
-    }
-    case 'show': {
-      const doc = workspace.documents.find(({ id }) => id === target);
-      if (doc) print({ id: doc.id, path: doc.path, text: doc.text }, doc.text.trimEnd());
-      else notFound();
-      break;
-    }
-    case 'task': {
-      const draft = initialSession(workspace);
-      const task = nextTask(workspace, approved ? advance(workspace, draft, { type: 'approve' }) : draft);
-      print(task, task ? `${task.id}  ${task.title}` : 'No ready tasks. The sample proposal is awaiting approval.');
-      break;
-    }
-    case 'pack': {
-      const markdown = contextPack(workspace, target, approved);
-      if (markdown) print({ task: target, markdown }, markdown);
-      else notFound();
-      break;
-    }
-    case 'demo': {
-      const demo = demoWorkflow(workspace);
-      print(demo, [
-        `Simulated workflow for ${demo.task}`, demo.transitions.join(' → '),
-        ...(demo.run?.results.map(({ criterion, passed }) => `${passed ? 'PASS' : 'FAIL'}  ${criterion}`) ?? []),
-      ].join('\n'));
-      break;
-    }
-  }
+function need(value: string | undefined, message: string) {
+  if (!value) throw new WorkspaceError('usage', message);
+  return value;
 }
 
-try {
-  await main(process.argv.slice(2));
-} catch (error) {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 3;
+async function main() {
+  const { positionals, values } = parseArgs({
+    allowPositionals: true,
+    options: {
+      root: { type: 'string' }, agent: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' },
+      base: { type: 'string' }, title: { type: 'string' }, summary: { type: 'string' }, task: { type: 'string' },
+    },
+  });
+  const [command, first, second, third] = positionals;
+  const agent = values.agent ?? process.env.ATHENA_AGENT;
+  const actor = agent ? { kind: 'agent' as const, name: actorName.parse(agent) } : human;
+  if (!command || command === 'help' || values.help) { console.log(help); return; }
+  const print = (data: unknown, text: string) => console.log(values.json ? JSON.stringify(data, null, 2) : text);
+
+  if (command === 'init') {
+    if (actor.kind === 'agent') throw new WorkspaceError('policy_denied', 'A human must initialize the workspace.');
+    const directory = await initializeWorkspace(values.root ?? first);
+    print({ directory }, 'Workspace: ' + directory);
+    return;
+  }
+
+  const store = await openWorkspace(values.root);
+  if (command === 'mcp') {
+    const { serveMcp } = await import('../../mcp/src/main.ts');
+    await serveMcp(store, agent ? actor.name : 'MCP agent');
+    return;
+  }
+  const workspace = await store.read();
+
+  if (command === 'ls') {
+    const list = workspace.documents.map(({ id, title, type, path, status, hash }) => ({ id, title, type, path, status, hash }));
+    print(list, list.map(({ id, title }) => id.padEnd(30) + title).join('\n'));
+    return;
+  }
+  if (command === 'show') {
+    const doc = workspace.documents.find(({ id }) => id === first);
+    if (!doc) throw new WorkspaceError('not_found', 'Unknown document: ' + first);
+    print({ id: doc.id, path: doc.path, text: doc.text, hash: doc.hash }, doc.text.trimEnd());
+    return;
+  }
+  if (command === 'pack') {
+    const markdown = contextPack(workspace, need(first, 'Enter a task ID.'));
+    if (markdown === null) throw new WorkspaceError('not_found', 'Unknown task: ' + first);
+    print({ task: first, markdown }, markdown);
+    return;
+  }
+  if (command === 'validate') {
+    const diagnostics = [...workspace.diagnostics, ...workspace.proposals.flatMap(({ issue, path, status }) =>
+      issue && status === 'open' ? [{ path, message: issue }] : [])];
+    print({ diagnostics }, diagnostics.length ? diagnostics.map(({ path, message }) => path + ' — ' + message).join('\n') : 'Workspace files are valid.');
+    if (diagnostics.length) process.exitCode = 1;
+    return;
+  }
+  if (command === 'task' && first === 'next') {
+    const task = nextTask(workspace);
+    print(task, task ? task.id + '  ' + task.title : 'No approved task is ready to claim.');
+    return;
+  }
+
+  const taskBase = (id: string | undefined) => {
+    const task = workspace.tasks.find((entry) => entry.id === id);
+    if (!task) throw new WorkspaceError('not_found', 'Unknown task: ' + id);
+    return { task: task.id, base: values.base ?? task.hash };
+  };
+
+  let action: Action;
+  if (command === 'task' && (first === 'ready' || first === 'claim' || first === 'release' || first === 'verify')) {
+    action = { type: first, ...taskBase(second) };
+  } else if (command === 'proposal' && (first === 'approve' || first === 'request-changes')) {
+    const proposal = workspace.proposals.find(({ id }) => id === second);
+    if (!proposal) throw new WorkspaceError('not_found', 'Unknown proposal: ' + second);
+    const input = { proposal: proposal.id, base: values.base ?? proposal.hash, contentBase: proposal.proposed?.hash };
+    action = first === 'approve' ? { type: 'approve', ...input } : { type: 'request-changes', ...input, feedback: need(third, 'Enter feedback.') };
+  } else if (command === 'propose') {
+    const diagram = workspace.diagrams.find(({ id }) => id === first);
+    if (!diagram) throw new WorkspaceError('not_found', 'Unknown diagram: ' + first);
+    action = {
+      type: 'propose', target: diagram.id, base: values.base ?? diagram.hash, task: values.task,
+      title: need(values.title, 'Provide a proposal title with --title.'), summary: need(values.summary, 'Describe the change with --summary.'),
+      content: { text: await store.readInput(need(second, 'Enter the project-relative Markdown file.')) },
+    };
+  } else if (command === 'run' && first === 'record') {
+    const report = JSON.parse(await store.readInput(need(third, 'Enter the project-relative JSON report.'))) as Pick<Extract<Action, { type: 'record-run' }>, 'summary' | 'checks'>;
+    action = { type: 'record-run', ...taskBase(second), summary: report?.summary, checks: report?.checks };
+  } else {
+    throw new WorkspaceError('usage', help);
+  }
+
+  const outcome = await store.apply(action, actor);
+  const document = outcome.workspace.documents.find(({ id }) => id === outcome.id);
+  print({ id: outcome.id, status: document?.status, path: document?.path, hash: document?.hash }, outcome.id + (document?.status ? '  ' + document.status : ''));
+}
+
+try { await main(); } catch (error) {
+  const code = error instanceof WorkspaceError ? error.code : error instanceof ZodError || error instanceof SyntaxError ? 'validation_failed' : error instanceof TypeError ? 'usage' : 'io_error';
+  console.error(code + ' — ' + (error instanceof Error ? error.message : String(error)));
+  process.exitCode = code === 'usage' ? 2 : code === 'io_error' ? 3 : 1;
 }

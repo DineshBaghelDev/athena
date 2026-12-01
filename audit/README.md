@@ -33,3 +33,16 @@ Verification evidence. Records only checks that actually ran.
 | Agent CLI | `demo` reached Done, and `task next` returned no candidate until the sample approval was enabled. Parsed JSON output for `demo` and the approved context pack. |
 
 The desktop rendering was compared with the design concept at 1536 × 1024. The three pane widths, toolbar height, title and inspector typography, dot grid and node spacing, and placement of the approval actions were checked. The comparison exposed extra spacing inside the node labels and missing divider lines, which were corrected. The implemented graph follows the two-way retry route from the fixture. The footer shows the actual sample file path and a sample status, and the inspector has a working hide control.
+
+## 2026-12-01: Live workspace and agent handoff
+
+| Check | Result |
+| --- | --- |
+| `pnpm test` | Seven tests passed, covering surgical Markdown edits, stale proposals, the human approval gate, competing CLI claims, directory boundaries, and live MCP proposal, claim, context, and run calls. |
+| `pnpm build` | Strict TypeScript and the Vite production build passed. |
+| Browser and CLI handoff | In the built app, compared diagram versions, saved feedback, created a task and a proposal, and approved the change. The CLI found and claimed that task and read the new diagram route in its context pack. The browser showed the CLI claim without a reload. |
+| Verification and persistence | Recorded a check against the applied diagram in the browser, marked the task Done, read the task and run report on disk, and restarted the preview server. The applied node, Done task, and recorded result reopened from Markdown. |
+| Browser controls | Checked documentation navigation, canvas zoom and reset, and the agent connection dialog. At 390 × 844 the page had no horizontal overflow. The isolated production test produced no browser errors or warnings. |
+| Review history and concurrent refresh | Submitted a diagram removal through the CLI. Approved it in one tab while a second tab was refreshing, then inspected the removed node in the saved Before view and confirmed it was absent from Current. |
+
+The test used a separate writable workspace. The default Northstar project was left at its initial review state.

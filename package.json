@@ -11,7 +11,7 @@
     "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node --test packages/core/test/*.test.ts packages/mcp/test/*.test.ts",
+    "test": "node --test packages/core/test/*.test.ts packages/fs/test/*.test.ts packages/mcp/test/*.test.ts",
     "athena": "node packages/cli/src/main.ts",
     "mcp": "node packages/mcp/src/main.ts"
   },

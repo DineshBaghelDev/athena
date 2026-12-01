@@ -2,9 +2,14 @@ import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+import { athenaApi } from './apps/desktop/server/api.ts';
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), athenaApi()],
+  server: {
+    watch: { ignored: ['**/.athena-workspaces/**', '**/.athena/**'] },
+    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.athena-workspaces/**', '**/.athena/**'] },
+  },
   resolve: { alias: { '@': fileURLToPath(new URL('./apps/desktop/src', import.meta.url)) } },
   build: {
     rolldownOptions: {

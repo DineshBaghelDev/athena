@@ -1,18 +1,5 @@
-import { parse } from 'yaml';
+import { isMap, isNode, isScalar, isSeq, parse, parseDocument, stringify } from 'yaml';
 import { z } from 'zod';
-
-export const fixtureFiles = {
-  project: 'project.md',
-  diagram: 'diagrams/ingestion.md',
-  proposal: 'proposals/prop-014/proposal.md',
-  proposalDiagram: 'proposals/prop-014/files/diagrams/ingestion.md',
-  retry: 'tasks/retry-routing.md',
-  contract: 'tasks/event-contract.md',
-  metrics: 'tasks/retry-metrics.md',
-  notes: 'docs/pipeline.md',
-} as const;
-
-export type FixtureFiles = Record<keyof typeof fixtureFiles, string>;
 
 export const stages = ['draft', 'ready', 'doing', 'review', 'done'] as const;
 export type TaskStage = (typeof stages)[number];
@@ -20,46 +7,104 @@ export const stageLabels: Record<TaskStage, string> = {
   draft: 'Draft', ready: 'Ready', doing: 'In progress', review: 'Review', done: 'Done',
 };
 
-const frontmatter = z.object({
+export const docId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/);
+export const hashValue = z.string().regex(/^sha256:[a-f0-9]{64}$/);
+const elementId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
+const docType = z.enum(['project', 'diagram', 'proposal', 'task', 'doc', 'run', 'settings']);
+const metadata = z.object({
   schema: z.literal(1),
-  id: z.string(),
-  title: z.string(),
-  type: z.enum(['project', 'diagram', 'proposal', 'task', 'doc']),
+  id: docId,
+  title: z.string().trim().min(1).optional(),
+  type: docType,
   status: z.string().optional(),
+  protected: z.boolean().default(false),
 });
 
-const taskFields = frontmatter.extend({
-  type: z.literal('task'),
-  status: z.enum(stages),
-  priority: z.enum(['low', 'medium', 'high', 'urgent']),
-  links: z.array(z.string()),
-  depends_on: z.array(z.string()).default([]),
+const claimSchema = z.object({ by: z.string(), session: z.string(), since: z.string(), expires: z.string() });
+const taskMetadata = z.object({
+  status: z.enum([...stages, 'backlog', 'in-progress']),
+  priority: z.enum(['urgent', 'high', 'medium', 'low']).default('medium'),
+  order: z.number().default(1000),
+  links: z.array(z.string()).default([]),
+  depends_on: z.array(docId).default([]),
+  claim: claimSchema.nullable().optional(),
+  scope: z.object({ paths: z.array(z.string()).optional(), branch: z.string().optional() }).optional(),
+  verify: z.array(z.string()).default([]),
 });
-
-const proposalFields = frontmatter.extend({ author: z.string(), status: z.literal('open') });
-
-const diagramNode = z.object({
-  id: z.string(),
-  type: z.enum(['external', 'service', 'queue']),
-  text: z.string(),
-  meta: z.object({ description: z.string().optional() }).optional(),
+export const checkSchema = z.object({
+  step: z.string().trim().min(1).max(1000),
+  result: z.enum(['passed', 'failed', 'not-run']),
+  excerpt: z.string().trim().max(3000).optional(),
 });
-
-const diagramEdge = z.object({ id: z.string(), from: z.string(), to: z.string(), label: z.string().optional() });
-const diagramSchema = z.object({
-  version: z.literal(1), kind: z.literal('architecture'), direction: z.enum(['TB', 'LR']),
+const runMetadata = z.object({
+  task: docId, agent: z.string(), ended: z.string(),
+  outcome: z.enum(['ready-for-review', 'failed', 'blocked', 'partial']),
+  verify: z.array(checkSchema).default([]),
+});
+const proposalMetadata = z.object({
+  author: z.string().min(1),
+  status: z.enum(['open', 'accepted', 'rejected', 'partial', 'superseded']),
+  targets: z.array(z.object({ file: z.string(), id: docId, base: hashValue.nullable(), delete: z.boolean().optional() })).min(1),
+});
+const settingsMetadata = z.object({
+  write_policy: z.object({ mode: z.enum(['guarded', 'read-only', 'autopilot']) }).optional(),
+  claims: z.object({ lease_minutes: z.number().int().positive().max(1440) }).optional(),
+  task_rules: z.object({ require_scope: z.boolean().optional(), require_requirement_link: z.boolean().optional() }).optional(),
+});
+const diagramNode = z.looseObject({
+  id: elementId, type: z.string().min(1), text: z.string().trim().min(1).max(300),
+  meta: z.looseObject({ description: z.string().optional() }).optional(),
+});
+const diagramEdge = z.looseObject({ id: elementId, from: elementId, to: elementId, label: z.string().optional() });
+const diagramSchema = z.looseObject({
+  version: z.literal(1), kind: z.enum(['architecture', 'flowchart', 'mindmap', 'state']),
+  direction: z.enum(['TB', 'LR', 'radial']).default('LR'),
   nodes: z.array(diagramNode), edges: z.array(diagramEdge),
+}).superRefine((model, ctx) => {
+  const nodes = new Set(model.nodes.map(({ id }) => id));
+  const ids = new Set([...model.nodes, ...model.edges].map(({ id }) => id));
+  if (ids.size !== model.nodes.length + model.edges.length) ctx.addIssue({ code: 'custom', message: 'Diagram element IDs must be unique' });
+  if (model.edges.some(({ from, to }) => !nodes.has(from) || !nodes.has(to))) {
+    ctx.addIssue({ code: 'custom', message: 'Diagram edges must point to existing nodes' });
+  }
 });
 
 export type Diagram = z.infer<typeof diagramSchema>;
 export type DiagramNode = z.infer<typeof diagramNode>;
-export type Document = z.infer<typeof frontmatter> & { path: string; text: string; body: string };
-export type Task = z.infer<typeof taskFields> & { acceptance: string[]; requirement: string };
+export type Check = z.infer<typeof checkSchema>;
+export type Source = { path: string; text: string; hash: string };
+export type Document = Omit<z.infer<typeof metadata>, 'title'> & Source & { title: string; body: string };
+export type Task = Omit<z.infer<typeof taskMetadata>, 'status'> & Document & { status: TaskStage; acceptance: string[]; requirement: string };
+export type DiagramDocument = Document & { model: Diagram; description: string };
+export type Proposal = z.infer<typeof proposalMetadata> & Document & {
+  target: DiagramDocument | null;
+  proposed: DiagramDocument | null;
+  original: DiagramDocument | null;
+  summary: string;
+  feedback: string;
+  issue: string | null;
+};
+export type Run = z.infer<typeof runMetadata> & Document;
+export type Diagnostic = { path: string; message: string };
+export type Workspace = {
+  revision: string; directory: string;
+  project: Document; documents: Document[]; tasks: Task[]; diagrams: DiagramDocument[];
+  proposals: Proposal[]; runs: Run[]; diagnostics: Diagnostic[];
+  settings: z.infer<typeof settingsMetadata>;
+};
 
-function readMarkdown<T extends z.ZodType>(path: string, text: string, schema: T) {
-  const match = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-  if (!match) throw new Error(`Missing fixture frontmatter in ${path}`);
-  return { fields: schema.parse(parse(match[1])), path, text, body: text.slice(match[0].length).trim() };
+function frontSpan(text: string) {
+  const match = /^(\uFEFF?---(\r?\n))([\s\S]*?)(\r?\n---(?:\r?\n|$))/.exec(text);
+  if (!match) throw new Error('Missing YAML frontmatter');
+  return { start: match[1].length, yaml: match[3], eol: match[2], end: match[0].length };
+}
+
+export function readDocument(source: Source) {
+  const span = frontSpan(source.text);
+  const raw: unknown = parse(span.yaml);
+  const fields = metadata.parse(raw);
+  const doc = { ...fields, title: fields.title ?? fields.id, ...source, body: source.text.slice(span.end).trim() };
+  return { doc, raw };
 }
 
 export function markdownSections(body: string) {
@@ -73,70 +118,224 @@ export function markdownSections(body: string) {
   ];
 }
 
-function readDiagram(body: string) {
-  const block = /^```athena-diagram\r?\n([\s\S]*?)\r?\n```$/m.exec(body);
-  if (!block) throw new Error('Missing diagram block in Northstar fixture');
-  return diagramSchema.parse(parse(block[1]));
+function section(body: string, name: string) {
+  return markdownSections(body).find(({ title }) => title.toLowerCase() === name.toLowerCase())?.text ?? '';
 }
 
-function readTask(path: string, text: string): Task {
-  const { fields, body } = readMarkdown(path, text, taskFields);
-  const sections = markdownSections(body);
-  return {
-    ...fields,
-    requirement: sections.find(({ title }) => title === 'Requirements')?.text ?? '',
-    acceptance: sections.find(({ title }) => title === 'Acceptance criteria')?.text
-      .split('\n').filter((line) => line.startsWith('- ')).map((line) => line.slice(2)) ?? [],
-  };
+function diagramSpan(text: string) {
+  const match = /^```athena-diagram[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*\r?$/m.exec(text);
+  if (!match) throw new Error('Missing athena-diagram block');
+  return { raw: match[1], begin: match.index + match[0].indexOf('\n') + 1, eol: match[0].includes('\r\n') ? '\r\n' : '\n', index: match.index };
 }
 
-export function loadWorkspace(files: FixtureFiles) {
-  const entries = Object.keys(fixtureFiles) as (keyof FixtureFiles)[];
-  const documents = entries.filter((key) => key !== 'proposalDiagram').map((key): Document => {
-    const { fields, ...document } = readMarkdown(fixtureFiles[key], files[key], frontmatter);
-    return { ...fields, ...document };
+export function readDiagram(doc: Document): DiagramDocument {
+  const block = diagramSpan(doc.body);
+  return { ...doc, model: diagramSchema.parse(parse(block.raw)), description: doc.body.slice(0, block.index).trim() };
+}
+
+export function replaceDiagram(text: string, proposed: string) {
+  const current = diagramSpan(text);
+  const next = diagramSpan(proposed).raw.replace(/\r?\n/g, current.eol);
+  return text.slice(0, current.begin) + next + text.slice(current.begin + current.raw.length);
+}
+
+export function setDiagramModel(text: string, model: unknown) {
+  const span = diagramSpan(text);
+  const yaml = stringify(diagramSchema.parse(model)).trimEnd().replace(/\n/g, span.eol);
+  return text.slice(0, span.begin) + yaml + text.slice(span.begin + span.raw.length);
+}
+
+export function editFields(text: string, fields: Record<string, unknown>) {
+  const span = frontSpan(text);
+  const parsed = parseDocument(span.yaml);
+  if (parsed.errors.length || !isMap(parsed.contents)) throw new Error('Invalid frontmatter');
+  const map = parsed.contents;
+  const yaml = span.yaml;
+  const edits = Object.entries(fields).map(([key, value]) => {
+    const encoded = stringify(value, { collectionStyle: 'flow', lineWidth: 0 }).trimEnd().replace(/\n/g, span.eol);
+    const pair = map.items.find((item) => isScalar(item.key) && item.key.value === key);
+    if (!pair) return { start: yaml.length, end: yaml.length, value: span.eol + key + ': ' + encoded };
+    const node = map.get(key, true);
+    if (!isNode(node) || !node.range) throw new Error('Could not locate the field ' + key);
+    const [start, end] = node.range;
+    const followingWhitespace = /(?:\r?\n[ \t]*)+$/.exec(yaml.slice(start, end))?.[0] ?? '';
+    // A key with an empty value has no separating space at its zero-length scalar.
+    return { start, end: end - followingWhitespace.length, value: (yaml[start - 1] === ':' ? ' ' : '') + encoded };
   });
-  const project = documents.find(({ type }) => type === 'project')!;
-  const diagram = documents.find(({ type }) => type === 'diagram')!;
-  const notes = documents.find(({ type }) => type === 'doc')!;
-  const proposal = readMarkdown(fixtureFiles.proposal, files.proposal, proposalFields);
-  const proposed = readMarkdown(fixtureFiles.proposalDiagram, files.proposalDiagram, frontmatter);
-  const tasks = (['retry', 'contract', 'metrics'] as const).map((key) => readTask(fixtureFiles[key], files[key]));
-
-  return {
-    project, diagram, notes, documents, tasks,
-    currentDiagram: readDiagram(diagram.body),
-    proposedDiagram: readDiagram(proposed.body),
-    linkedTask: tasks[0],
-    proposal: { ...proposal.fields, sections: markdownSections(proposal.body) },
-  };
+  const updated = edits.sort((a, b) => b.start - a.start).reduce((value, edit) =>
+    value.slice(0, edit.start) + edit.value + value.slice(edit.end), yaml);
+  return text.slice(0, span.start) + updated + text.slice(span.start + yaml.length);
 }
 
-export type Workspace = ReturnType<typeof loadWorkspace>;
+export function appendFrontmatterLinks(text: string, additions: string[]) {
+  const span = frontSpan(text);
+  const yaml = span.yaml;
+  const parsed = parseDocument(yaml);
+  if (parsed.errors.length || !isMap(parsed.contents)) throw new Error('Invalid frontmatter');
+  const links = parsed.contents.get('links', true);
+  if (!isSeq(links) || !links.range) return editFields(text, { links: additions });
+  const existing = new Set(links.items.filter(isScalar).map((item) => item.value));
+  const fresh = [...new Set(additions)].filter((link) => !existing.has(link)).map((link) => stringify(link, { lineWidth: 0 }).trimEnd());
+  if (!fresh.length) return text;
 
-export function addedElements(current: Diagram, proposed: Diagram) {
-  const baseNodes = new Set(current.nodes.map(({ id }) => id));
-  const baseEdges = new Set(current.edges.map(({ id }) => id));
-  return {
-    nodes: proposed.nodes.filter(({ id }) => !baseNodes.has(id)),
-    edges: proposed.edges.filter(({ id }) => !baseEdges.has(id)),
-  };
+  const last = links.items.at(-1);
+  if (links.flow) {
+    const close = links.range[1] - 1;
+    if (!isNode(last) || !last.range) {
+      const offset = span.start + close;
+      return text.slice(0, offset) + fresh.join(', ') + text.slice(offset);
+    }
+    const end = last.range[1];
+    const gap = yaml.slice(end, close);
+    const comma = gap.replace(/#[^\n]*/g, '').includes(',') ? '' : ',';
+    const spacing = /\s$/.test(gap) ? '' : ' ';
+    return text.slice(0, span.start + end) + comma + gap + spacing + fresh.join(', ') + text.slice(span.start + close);
+  }
+
+  if (!isNode(last) || !last.range) throw new Error('Could not locate the links list');
+  const start = yaml.lastIndexOf('\n', last.range[0] - 1) + 1;
+  const indent = /^[ \t]*/.exec(yaml.slice(start))![0];
+  const next = yaml.indexOf('\n', last.range[1]);
+  const endOfLine = next < 0 ? yaml.length : (yaml[next - 1] === '\r' ? next - 1 : next);
+  const insertion = fresh.map((link) => span.eol + indent + '- ' + link).join('');
+  return text.slice(0, span.start + endOfLine) + insertion + text.slice(span.start + endOfLine);
 }
 
-export function contextPack(workspace: Workspace, taskId: string, approved = false) {
+export function makeMarkdown(fields: Record<string, unknown>, body = '') {
+  return '---\n' + stringify(fields) + '---\n' + (body ? '\n' + body.trim() + '\n' : '');
+}
+
+export function appendMarkdown(text: string, body: string) {
+  const eol = frontSpan(text).eol;
+  const separator = text.endsWith(eol + eol) ? '' : text.endsWith(eol) ? eol : eol + eol;
+  return text + separator + body.replace(/\r?\n/g, eol) + eol;
+}
+
+function readTask(doc: Document, raw: unknown): Task {
+  const fields = taskMetadata.parse(raw);
+  const criteria = section(doc.body, 'Acceptance criteria');
+  const bullets = criteria.split(/\r?\n/).flatMap((line) => {
+    const bullet = /^(?:[-*+]|\d+\.)\s+(.+)$/.exec(line.trim());
+    return bullet ? [bullet[1].trim()] : [];
+  });
+  const status = fields.status === 'backlog' ? 'draft' : fields.status === 'in-progress' ? 'doing' : fields.status;
+  return { ...doc, ...fields, status, acceptance: bullets.length ? bullets : criteria ? [criteria] : [], requirement: section(doc.body, 'Requirements') };
+}
+
+function sourcePath(path: string) {
+  return path === 'project.md' || path === 'settings.md' ||
+    /^(?:(?:tasks|docs|diagrams|runs)\/.+\.md|proposals\/[^/]+\/proposal\.md)$/.test(path);
+}
+
+export function loadWorkspace(files: Source[], revision: string, directory: string, scanDiagnostics: Diagnostic[] = []): Workspace {
+  const sources = new Map(files.map((source) => [source.path, source]));
+  const diagnostics = [...scanDiagnostics];
+  const documents: Document[] = [];
+  const diagrams: DiagramDocument[] = [];
+  const tasks: Task[] = [];
+  const runs: Run[] = [];
+  const proposalDocs: { doc: Document; fields: z.infer<typeof proposalMetadata> }[] = [];
+  let settings: Workspace['settings'] = {};
+
+  for (const source of files) {
+    if (!sourcePath(source.path)) continue;
+    try {
+      const { doc, raw } = readDocument(source);
+      const location = doc.path.split('/')[0];
+      const category: Record<Document['type'], string> = {
+        project: 'project.md', settings: 'settings.md', diagram: 'diagrams', task: 'tasks',
+        proposal: 'proposals', doc: 'docs', run: 'runs',
+      };
+      if (location !== category[doc.type]) throw new Error('Document type does not match its workspace folder');
+      if (documents.some(({ id }) => id === doc.id)) throw new Error('Duplicate ID: ' + doc.id);
+      switch (doc.type) {
+        case 'diagram': diagrams.push(readDiagram(doc)); break;
+        case 'task': tasks.push(readTask(doc, raw)); break;
+        case 'run': runs.push({ ...doc, ...runMetadata.parse(raw) }); break;
+        case 'proposal': proposalDocs.push({ doc, fields: proposalMetadata.parse(raw) }); break;
+        case 'settings': settings = settingsMetadata.parse(raw); break;
+      }
+      documents.push(doc);
+    } catch (error) {
+      diagnostics.push({ path: source.path, message: error instanceof z.ZodError ? error.issues.map(({ message }) => message).join(', ') : String(error) });
+    }
+  }
+
+  const project = documents.find(({ type }) => type === 'project');
+  if (!project) throw new Error('The workspace needs a valid .athena/project.md');
+
+  const proposals = proposalDocs.map(({ doc, fields }): Proposal => {
+    const proposal = {
+      ...doc, ...fields, summary: section(doc.body, 'Summary'),
+      feedback: /^## Review feedback\r?\n([\s\S]*)$/m.exec(doc.body)?.[1].trim() ?? '',
+      target: null, original: null, proposed: null, issue: null,
+    };
+    const [item] = fields.targets;
+    const target = diagrams.find(({ id, path }) => id === item.id && path === item.file);
+    if (fields.targets.length !== 1 || !target || item.delete) {
+      return { ...proposal, issue: 'This review requires one existing diagram target.' };
+    }
+    const folder = doc.path.slice(0, doc.path.lastIndexOf('/'));
+    function edition(kind: 'files' | 'base') {
+      const source = sources.get(folder + '/' + kind + '/' + item.file);
+      if (!source) return null;
+      const { doc } = readDocument(source);
+      if (doc.type !== 'diagram' || doc.id !== item.id) throw new Error('Proposal diagram ID does not match its target');
+      return readDiagram(doc);
+    }
+    try {
+      const proposed = edition('files');
+      if (!proposed) return { ...proposal, target, issue: 'The proposed diagram file is missing.' };
+      const original = edition('base');
+      if (original && original.hash !== item.base) return { ...proposal, target, proposed, issue: 'The saved proposal base does not match its recorded hash.' };
+      if (fields.status === 'open' && target.hash !== item.base) {
+        return { ...proposal, target, original, proposed, issue: 'The current diagram changed after this proposal was created. Ask the author to submit a proposal against the current version.' };
+      }
+      return { ...proposal, target, original, proposed };
+    } catch (error) {
+      return { ...proposal, target, issue: 'Invalid diagram proposal: ' + String(error) };
+    }
+  });
+
+  return { revision, directory, project, documents, diagrams, tasks, proposals, settings, diagnostics,
+    runs: runs.sort((a, b) => b.ended.localeCompare(a.ended) || b.id.localeCompare(a.id)) };
+}
+
+export function diagramDiff(current: Diagram, proposed: Diagram) {
+  function diff<T extends { id: string }>(before: T[], after: T[]) {
+    const old = new Map(before.map((entry) => [entry.id, entry]));
+    const next = new Map(after.map((entry) => [entry.id, entry]));
+    return {
+      added: after.filter((entry) => !old.has(entry.id)),
+      removed: before.filter((entry) => !next.has(entry.id)),
+      changed: after.filter((entry) => {
+        const prior = old.get(entry.id);
+        return prior && stringify(prior, { sortMapEntries: true }) !== stringify(entry, { sortMapEntries: true });
+      }),
+    };
+  }
+  return { nodes: diff(current.nodes, proposed.nodes), edges: diff(current.edges, proposed.edges) };
+}
+
+export function contextPack(workspace: Workspace, taskId: string) {
   const task = workspace.tasks.find(({ id }) => id === taskId);
   if (!task) return null;
-
-  const diagram = approved ? workspace.proposedDiagram : workspace.currentDiagram;
-  const sections = [`# ${task.title}`, `Task: ${task.id}`];
-  if (task.requirement) sections.push(`## Requirements\n\n${task.requirement}`);
-  sections.push(`## Acceptance criteria\n\n${task.acceptance.map((item) => `- ${item}`).join('\n')}`);
-  if (task.links.includes(workspace.diagram.id)) {
-    const nodeNames = new Map(diagram.nodes.map(({ id, text }) => [id, text]));
-    const routes = diagram.edges.map(({ from, to, label }) =>
-      `- ${nodeNames.get(from)} → ${nodeNames.get(to)}${label ? ` (${label})` : ''}`);
-    sections.push(`## ${workspace.diagram.title}\n\n${routes.join('\n')}`);
+  const sections = ['# ' + task.title, 'Task: ' + task.id];
+  if (task.requirement) sections.push('## Requirements\n\n' + task.requirement);
+  sections.push('## Acceptance criteria\n\n' + task.acceptance.map((item) => '- ' + item).join('\n'));
+  if (task.verify.length) sections.push('## Verification instructions\n\n' + task.verify.map((item) => '- ' + item).join('\n'));
+  if (task.scope?.paths?.length) sections.push('## Scope\n\n' + task.scope.paths.map((path) => '- ' + path).join('\n'));
+  for (const ref of task.links) {
+    const [id, anchor] = ref.split('#');
+    const diagram = workspace.diagrams.find((entry) => entry.id === id);
+    if (diagram) {
+      const nodes = new Map(diagram.model.nodes.map(({ id, text }) => [id, text]));
+      const routes = diagram.model.edges.filter(({ from, to }) => !anchor || from === anchor || to === anchor)
+        .map(({ from, to, label }) => '- ' + nodes.get(from) + ' → ' + nodes.get(to) + (label ? ' (' + label + ')' : ''));
+      sections.push('## ' + diagram.title + (anchor && nodes.has(anchor) ? ' · ' + nodes.get(anchor) : '') + '\n\n' + routes.join('\n'));
+    }
+    const doc = workspace.documents.find((entry) => entry.id === id && entry.type === 'doc');
+    if (doc) sections.push('## ' + doc.title + '\n\n' + doc.body);
   }
-  if (task.links.includes(workspace.notes.id)) sections.push(`## ${workspace.notes.title}\n\n${workspace.notes.body}`);
   return sections.join('\n\n');
 }
