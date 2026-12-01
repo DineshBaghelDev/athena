@@ -1,6 +1,6 @@
 # Technical specification
 
-Status: draft v0.1 (pre-implementation). This document defines the on-disk contract, the protocols and the agent APIs. The product behaviour it implements is in [PRD.md](PRD.md), and the code structure is in [architecture.md](architecture.md). Schema version: **1**.
+Status: draft v0.2 (pre-implementation, full 1.0 scope). This document defines the on-disk contract, the protocols and the agent APIs. The product behaviour it implements is in [PRD.md](PRD.md), and the code structure is in [architecture.md](architecture.md). Schema version: **1**.
 
 Normative words: **must**, **should** and **may**.
 
@@ -437,3 +437,144 @@ Candidates whose `scope.paths` overlap an active claim's scope come back with `s
 | External write to UI update | ≤ 1 s |
 | Proposal diff, 100 elements | ≤ 500 ms |
 | MCP `get_context_pack` | ≤ 300 ms |
+
+---
+
+## 13. Extended features (1.0 scope)
+
+### 13.1 Project starter kit (PRD §6.5)
+- **Detection** is a pure function `detectProject(fileList, fileSamples) → {stacks[], testCommand?, hasGit, agentFiles[]}`. Markers: `package.json` (with the `scripts.test` command), `pnpm-lock.yaml`/`yarn.lock`/`bun.lock`, `pyproject.toml`/`uv.lock`, `Cargo.toml`, `go.mod`, `src-tauri/`, `project.godot`.
+- **Kit file:** `.athena/templates/kits/<name>.md` with `type: template`, `template: kit`. Its `athena-kit` block lists outputs `[{path, template, mode: create|merge|section}]` and `questions[]` (at most 3). Templates use `{{var}}` substitution only, with no logic.
+- **Write modes**
+  - `create`: skip if the file exists.
+  - `merge`: line-set union for ignore and attributes files.
+  - `section`: own the region between `<!-- athena:<name>:begin -->` and `<!-- athena:<name>:end -->`.
+- **Preview** shows a per-file diff. Writes use CAS. Git init and the first commit run through the system `git`, only when the user ticks the option. The user's identity is used and no trailers are added.
+- **Rules sync:** the `athena:rules` regions in `AGENTS.md` and `CLAUDE.md` are compared byte-for-byte. A mismatch raises validation warning `rules_drift`.
+- **Import of legacy docs**, shown as a proposal and never applied directly:
+  - `decisions.md` table rows become `docs/decisions/adr-NNN-<slug>.md`
+  - `progress.md` items under Active and Deferred become Backlog tasks
+  - audit tables become run records, with `outcome` inferred from Pass/Fail text.
+- **CLI:** `athena init [--kit <name>] [--git] [--yes]`. MCP has no init tool, because init is a human action.
+
+### 13.2 Live IPC channel (`focus`, `highlight`, deep links)
+- Descriptor `<os-temp>/athena/ipc/<sha256(root)>.json` = `{port, token, pid, version}`. Endpoint `http://127.0.0.1:<port>`, header `Authorization: Bearer <token>`.
+- Routes: `POST /focus {ref}`, `POST /highlight {refs, note?, ttlSec ≤ 60}`, `GET /health`. Anything else returns 404.
+- **Deep links:** the `athena://` scheme is registered at install. `athena://open?root=<abs>&ref=<ref>` focuses an existing window for that root, or opens it. Roots the user has not opened before ask for confirmation.
+
+### 13.3 Live activity and "since you last looked"
+- In-memory ring buffer (last 500 events): `{path, docId, actor?, diffSummary, at}`. `actor` is inferred from, in order:
+  1. a matching run record's `files_changed`
+  2. the claim holder of a task file
+  3. the proposal author, when the proposal is accepted
+  4. otherwise `external`.
+- Per-document `lastSeenText` is captured when the editor gains focus. "Since you last looked" = `diff(lastSeenText, current)`. After a restart, the base is `git show HEAD:<path>` when available.
+
+### 13.4 Traceability and coverage
+- The graph is built from refs: requirement (doc anchor) ← links ← task → run → commits. Commits come from `git log --grep <task-id>` and from branch names containing the task ID.
+- Coverage warnings:
+
+| Code | Meaning |
+|---|---|
+| `req_uncovered` | Requirement anchor with no linking task. |
+| `ready_without_ac` | Ready task with no acceptance criteria. |
+| `screen_unlinked` | Layout with no task. |
+| `arch_unowned` | Architecture node with no `paths`. |
+
+### 13.5 Drift detection
+- **Architecture:**
+  - For each node with `paths`, the globs must match at least one file, otherwise `missing_component`.
+  - For each pair of nodes, import edges between their path sets are compared with the diagram's edges:
+    - `unexpected_dependency`: an import exists with no diagram edge
+    - `stale_edge`: a diagram edge exists with no import.
+  - Imports are extracted with a regex per language (JS/TS `import`/`require`, Python `import`/`from`, Rust `use crate::`, Go `import`), not a full parser.
+- **Data model:** entities are compared with detected schema sources by field name and type family. Sources: Prisma `schema.prisma`, SQL migrations (`CREATE TABLE`), and TS interfaces named like entities.
+- Findings arrive as a proposal of kind `drift-report` with file:line evidence, and are never applied automatically. Run on demand (`athena drift`) or in CI.
+
+### 13.6 API contracts (`athena-api` block)
+```yaml
+version: 1
+endpoints:
+  - {id: login, method: POST, path: /auth/login, request: {ref: diagram-model#login-input}, responses: {"200": {ref: diagram-model#session}, "401": {text: invalid credentials}}, sequence: diagram-login-seq}
+```
+- Shapes reference data-model entities or inline JSON-Schema subsets.
+- **OpenAPI 3.1 import/export:** paths, methods, request bodies and responses. Schemas map to entities by name. Unsupported constructs produce diagnostics.
+
+### 13.7 Verification runs (user-triggered)
+- Steps come from the task's `verify[]`. In the app, **Run verification** shows the exact commands and asks for confirmation every time.
+- Commands run in the project root through the OS shell, with a 10-minute timeout per step and output capped at 200 KB.
+- The result is written as a run record (`agent: human`, `outcome` from exit codes).
+- The MCP and CLI never run verification. Agents run checks themselves and report them through `record_run`.
+
+### 13.8 GitHub and Git linking
+- Read-only, through the system `git` and the user's authenticated `gh` when present.
+- Task field `github: {issue?, pr?}` links an issue or PR. Branch and commit association are inferred as in §13.4.
+- Status badges come from `gh pr view --json state,statusCheckRollup`, cached in memory for 60 s.
+- The only writes to GitHub are the explicit actions "create issue from task" and "create PR description from task". Both show the content first.
+
+### 13.9 Assisted workflows and AI providers
+- **Two routes:**
+  - **Connected agent:** the user asks their agent, which calls `create_plan` or `create_proposal`.
+  - **Built-in provider:** the API key is stored in the OS keychain, never in the project. The model and endpoint are in `settings.ai` (non-secret).
+- Every built-in request shows exactly what context is sent (a context-pack preview) and needs consent per project. Results always arrive as proposals.
+- **Actions:**
+  - tasks from a selection
+  - a diagram, layout or doc from a prompt
+  - reverse-engineering an architecture or data model from the repository file list plus sampled files, within a token budget.
+
+### 13.10 Agent CLI launch
+- `settings.agents` defines launchers as `[{name, command, args}]`, with defaults for `claude` and `codex`.
+- **Launch with task** puts the context pack in the clipboard or passes it as a prompt argument, then opens the agent in a new terminal window.
+- The command is shown before launch. Athena never adds permission-bypass flags.
+
+### 13.11 Plan import
+- **Input:** a Markdown checklist, numbered list or indented outline.
+- **Output:**
+  - Each top-level item becomes a task.
+  - Nested items become checklist entries or subtasks, as the user chooses.
+  - With the "sequential" toggle on, each sibling gets `depends_on` on the previous one.
+  - `[[ref]]` links are kept.
+- The result is returned as a `create_plan` proposal.
+
+### 13.12 Design tokens
+- `settings.tokens` holds `{spacing: [4,8,12,16,24,32], type: {body: 14, h1: 24, …}, colors: {primary, surface, text, …}}`.
+- Layout `gap` and `padding` may use the aliases `s1`–`s6`. Context packs for tasks linked to layouts include the tokens.
+
+### 13.13 Agents view and Git conflict merge
+- The **Agents view** is derived from claims, runs, proposals and questions. It stores nothing new.
+- **Git conflict merge:**
+  - A managed file containing `<<<<<<<`, `=======` and `>>>>>>>` markers is flagged `git_conflict`.
+  - Athena extracts ours and theirs from the markers, and the base from `git show :1:<path>` when present. It then runs the §8.3 merge and offers to write the result.
+  - Athena never runs `git add`.
+
+### 13.14 Additional MCP tools
+| Tool | Purpose |
+|---|---|
+| `read_api` / `update_api` | API contracts (`update_api` is proposal-required under guarded policy). |
+| `read_model` | Data model. |
+| `get_traceability` `{ref}` | The linked chain for a ref. |
+| `get_coverage` | Coverage warnings. |
+| `import_plan` `{markdown, sequential?}` | Plan import, returned as a proposal. |
+| `list_agents_activity` | Agents view data. |
+
+## 14. UI component library
+
+Athena builds no generic UI components from scratch.
+
+| Need | Library |
+|---|---|
+| App primitives: button, input, select, checkbox, switch, dialog, sheet, popover, tooltip, dropdown and context menu, tabs, badge, card, separator, scroll area, skeleton | **shadcn/ui** (CLI v4, `init --base radix`) on Tailwind CSS v4 (`@tailwindcss/vite`). Components are generated into `apps/desktop/src/components/ui/` and themed through CSS variables (light and dark). |
+| App shell: collapsible explorer and inspector | shadcn `Sidebar` + `Resizable` (react-resizable-panels). |
+| Command palette, quick-add, type-to-diagram bar | shadcn `Command` (cmdk). |
+| Toasts and notifications | shadcn `Sonner`. |
+| Task list view, tables | shadcn `Table` + TanStack Table. |
+| Forms in the inspector and settings | shadcn `Form` primitives + zod. |
+| Icons | lucide-react. |
+| Graph canvas | React Flow (`@xyflow/react`) and its UI components (Controls, MiniMap, NodeToolbar, NodeResizer). |
+| Drag and drop (board, component tree) | dnd-kit. |
+| Code and Markdown editing | CodeMirror 6. |
+| Keyboard shortcuts | react-hotkeys-hook. |
+
+- **Wireframe components:** the layout editor renders wireframe components (navbar, card, table, modal and so on) **from the same shadcn components** in a greyscale "wireframe" theme. The library is not reimplemented. As a result, the HTML export can emit matching shadcn/React code as a starting point.
+- **Custom code** is written only for domain surfaces no library provides: diagram node shapes, the visual diff overlays, the wireframe frame and resize handles, and the review mode.
+- Library versions are checked with Context7 and pinned exactly when the project is scaffolded.

@@ -94,6 +94,7 @@ The write protocol is implemented twice, once in Rust and once in TS. It is deli
 - **Undo/redo.** Each editor keeps its own stack of model snapshots. An undo is a new write, not a file revert.
 - **Diagram editor.** React Flow (`@xyflow/react`) renders. Layout runs in a Web Worker with ELK (`elkjs`). Node sizes are measured off-screen before layout.
 - **Layout editor.** Renders the wireframe model as real DOM using CSS flex and grid inside a scaled frame. The model maps 1:1 to CSS properties, and the same mapping drives HTML/CSS export.
+- **Components.** All generic UI comes from shadcn/ui (Radix base, Tailwind v4) in `src/components/ui/`. That covers the shell (Sidebar, Resizable), the palette (Command), dialogs, menus, forms, tables (TanStack) and toasts (Sonner). Custom components are written only for domain surfaces. See spec §14.
 - **Board.** dnd-kit with sparse ordering numbers (spec §4.4).
 - **Docs.** CodeMirror 6 source editor and a unified/remark → rehype-sanitize preview. Mermaid uses `securityLevel: 'strict'`.
 - **Runs in a plain browser too.** The UI talks to a `WorkspaceAdapter` interface. Tauri provides one implementation. A dev/test implementation (in-memory, or HTTP to a local `@athena/fs` server) lets Playwright test the UI without Tauri.

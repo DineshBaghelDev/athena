@@ -14,3 +14,10 @@ Verification evidence. Records only checks that actually ran.
 ## Known limitations
 
 - Library versions other than the MCP SDK and Tauri have not been checked yet. Check them with Context7 at M0 scaffold time.
+
+## 2026-12-01: spec update
+
+| Check | Result |
+| --- | --- |
+| Context7: shadcn/ui | CLI v4 supports `init --base radix` (or Base UI). Vite setup uses `tailwindcss` + `@tailwindcss/vite` and an `@` alias. Components are added with `npx shadcn@latest add <name>`. |
+| Implementation | Not started. A version lookup (`npm view`) was stopped at the user's request, and no files were scaffolded. |

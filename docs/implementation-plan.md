@@ -1,6 +1,6 @@
 # Implementation plan
 
-Milestones follow PRD §18. Each one ends in something usable and verifiable. Task IDs (`M1-03`) are stable so they can become Athena tasks once the board exists (dogfooding from M2 onward).
+Milestones follow PRD §18. Every milestone is in the 1.0 scope. Each one ends in something usable and verifiable. Task IDs (`M1-03`) are stable so they can become Athena tasks once the board exists (dogfooding from M2 onward).
 
 Conventions:
 - **Exit** is the check that closes a milestone. Record it in [../audit/README.md](../audit/README.md).
@@ -14,6 +14,7 @@ Conventions:
 |---|---|
 | M0-01 | pnpm workspace: `apps/desktop`, `packages/{core,fs,cli,mcp,conformance}`, shared `tsconfig` (strict), ESLint and Prettier. |
 | M0-02 | Tauri v2 + React + Vite app in `apps/desktop`. Runs `pnpm tauri dev` on Windows. Minimal capabilities and strict CSP. |
+| M0-06 | Tailwind v4 + shadcn/ui (`init --base radix`). Add the base components (button, input, select, dialog, sheet, dropdown-menu, context-menu, tooltip, popover, tabs, command, sidebar, resizable, table, sonner, form, badge, card, scroll-area, skeleton) and the light/dark theme tokens. |
 | M0-03 | Vitest across packages, fast-check, and a `cargo test` harness for `src-tauri`. |
 | M0-04 | `fixtures/projects/`: `basic` (every file type), `malformed`, `large-1000` (generated), `crlf-bom`. |
 | M0-05 | CI (GitHub Actions, windows-latest and macos-latest): lint, typecheck, unit tests, cargo test. No release jobs yet. |
@@ -54,6 +55,8 @@ Conventions:
 | M2-10 | **Spike S4**: bun-compiled `athena-mcp` binary works with Claude Code and Codex on Windows. |
 | M2-11 | Run records: create through MCP/CLI, and a run viewer on the task. |
 | M2-12 | `integrate agents`: AGENTS.md/CLAUDE.md marked section and MCP config snippets. |
+| M2-14 | Project starter kit (spec §13.1): detection, the default "Agentic project" kit, preview with per-file diffs, `athena init`, optional git init and commit, rules sync check, import of legacy context/decisions/progress/audit as a proposal. |
+| M2-15 | Progress and Audit views (derived from board and runs) with Markdown export. |
 | M2-13 | Dogfood: move this plan's remaining tasks into `.athena/tasks/` in this repo. |
 
 **Exit (PRD §18.2):** a real Claude Code session runs `next_task → claim_task → get_context_pack → (work) → record_run → update_task(review)` against a fixture project with no copy-paste. The board reflects every step live. An agent attempt to move a task into Ready is refused with `proposal_required`.
@@ -104,18 +107,46 @@ Conventions:
 **Exit:** the PRD §8.3 dashboard test (template → split → card grid → mobile) passes in under 1 minute. The round trip is lossless.
 
 ## M6 — Depth (P1)
-Data model (ER) and sequence and state diagrams. Component states and the screen flow map. Scopes and collision warnings. Traceability and coverage panels. Live activity and "since you last looked". `athena://` deep links. `focus`/`highlight` over the IPC channel. `@athena/render` for headless SVG (`render_preview`). Plan import. Integration-kit agent helpers (skill or prompt). Design tokens. Node status overlay. Data-model export (SQL, Prisma, TypeScript).
-
-These are split into tasks when M5 closes, with priority re-ranked by dogfooding feedback.
-
-## M7 — Hardening and release
 | ID | Task |
 |---|---|
-| M7-01 | Performance benchmarks in CI against the budgets in spec §12, using `fixtures/large-1000`. |
-| M7-02 | Fault injection: interrupted writes, permission errors, malformed files, AV-locked renames on Windows. |
-| M7-03 | Accessibility pass: keyboard-only flows, focus rings, labels, contrast, UI scaling. |
-| M7-04 | Packaging: Windows (MSI/NSIS) and macOS (dmg, signed and notarised), with bundled `athena-mcp` sidecars. npm package for the CLI/MCP. |
-| M7-05 | Release-gate audit against PRD §20. Every gate has recorded evidence. |
+| M6-01 | Data model editor (`athena-model`): entities, fields, relations, ER layout, export to SQL DDL, Prisma and TS types. |
+| M6-02 | Sequence diagrams (`athena-sequence`): participants, messages, frames, text syntax. |
+| M6-03 | State machine diagrams: states, transitions with event/guard, initial/final. |
+| M6-04 | Layout component states and the screen flow map generated from `navigate`. |
+| M6-05 | Task scopes and collision warnings. `next_task` scope warnings. |
+| M6-06 | Traceability panel and coverage view (spec §13.4). |
+| M6-07 | Live activity panel and "since you last looked" (spec §13.3). |
+| M6-08 | IPC channel, `focus`/`highlight`, `athena://` deep links (spec §13.2). |
+| M6-09 | `@athena/render`: headless ELK + SVG, `render_preview`, SVG/PNG export. |
+| M6-10 | Plan import (spec §13.11) and `import_plan` MCP. |
+| M6-11 | Integration-kit agent helpers: loop skill/prompt and "plan with me" workflow. |
+| M6-12 | Design tokens (spec §13.12) in the layout editor and context packs. |
+| M6-13 | Node status overlay from linked tasks. |
+| M6-14 | Assisted workflows: built-in AI provider (keychain), context preview and consent, tasks from selection, generate diagram/layout/doc, reverse-engineer (spec §13.9). |
+| M6-15 | GitHub and Git linking: branch/commit inference, `gh` status badges, create issue/PR description (spec §13.8). |
+| M6-16 | Agent CLI launch with context pack (spec §13.10). |
+
+**Exit:** each feature passes its acceptance check in the PRD. Data model and sequence models round-trip losslessly.
+
+## M7 — Advanced (P2)
+| ID | Task |
+|---|---|
+| M7-01 | API contracts (`athena-api`), editor, and OpenAPI 3.1 import/export (spec §13.6). |
+| M7-02 | Drift detection for architecture and data models, as a `drift-report` proposal, plus `athena drift` (spec §13.5). |
+| M7-03 | User-triggered verification runs written as run records (spec §13.7). |
+| M7-04 | Agents view (spec §13.13). |
+| M7-05 | Git conflict-marker detection and semantic merge (spec §13.13). |
+
+**Exit:** drift is detected on a fixture repository with seeded drift, with no false positives on a clean fixture. The OpenAPI round trip works on a sample spec. A Git conflict on a diagram merges cleanly.
+
+## M8 — Hardening and release
+| ID | Task |
+|---|---|
+| M8-01 | Performance benchmarks in CI against the budgets in spec §12, using `fixtures/large-1000`. |
+| M8-02 | Fault injection: interrupted writes, permission errors, malformed files, AV-locked renames on Windows. |
+| M8-03 | Accessibility pass: keyboard-only flows, focus rings, labels, contrast, UI scaling. |
+| M8-04 | Packaging: Windows (MSI/NSIS) and macOS (dmg, signed and notarised), with bundled `athena-mcp` sidecars. npm package for the CLI/MCP. |
+| M8-05 | Release-gate audit against PRD §20. Every gate has recorded evidence. |
 
 ---
 

@@ -6,7 +6,8 @@ Updated: 2026-12-01
 
 - PRD v2 (`docs/PRD.md`): vision, human–agent loop, editors, communication layer, storage contract, delivery order. v1 archived.
 - Technical docs: `architecture.md`, `technical-spec.md` (schema v1, refs, write protocol, policy, MCP/CLI), `implementation-plan.md` (M0–M7, spikes S1–S4, test strategy).
-- Repository setup: docs system, `context/`, `audit/`, `AGENTS.md`/`CLAUDE.md`, git.
+- Repository setup: docs system, `context/`, `audit/`, `AGENTS.md`/`CLAUDE.md`, git. Public repo: https://github.com/DineshBaghelDev/athena
+- PRD v2.1 and spec v0.2: full 1.0 scope (P0–P2), project starter kit, extended feature specs (spec §13), UI component library (spec §14). Plan extended to M0–M8.
 
 ## Active
 
@@ -14,7 +15,7 @@ Updated: 2026-12-01
 
 ## Deferred
 
-- P1/P2 scope listed in PRD §14.5–14.6 and implementation-plan M6.
+- Nothing. Every feature is in the 1.0 scope. Only the PRD §19 exclusions stay out.
 
 ## Known limitations
 
@@ -23,4 +24,4 @@ Updated: 2026-12-01
 
 ## Next action
 
-M0: scaffold the pnpm workspace and Tauri v2 app (check current versions with Context7 first), then start spike S1 (surgical serialisation).
+Waiting for the user to start implementation. Then M0: scaffold the pnpm workspace, Tauri v2 app and shadcn/ui (check current versions with Context7 first), then spike S1.

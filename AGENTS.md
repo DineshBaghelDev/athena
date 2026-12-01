@@ -4,8 +4,8 @@
 
 Athena is a local-first desktop workspace (Tauri v2 + React + TypeScript) where a developer and coding agents plan together: diagrams, system designs, wireframes, tasks and docs. Agents propose, humans approve visually, and agents execute approved tasks. Every persistent record is Markdown in the user's project folder. Agents connect through an MCP server and CLI that share the app's validation and write policy.
 
-- Stack: pnpm workspaces (TypeScript, strict), Tauri v2 (Rust host), React, Vite, React Flow + ELK, CodeMirror 6, dnd-kit, Zustand, zod v4, `yaml`, unified/remark, MCP TypeScript SDK v2, Vitest, fast-check, Playwright.
-- Apply YAGNI. Build the current milestone only. Prefer established libraries over custom code. The exceptions are the core contract pieces (surgical serialisation, write protocol, policy, diff/merge), which are deliberately ours.
+- Stack: pnpm workspaces (TypeScript, strict), Tauri v2 (Rust host), React, Vite, shadcn/ui (Radix) + Tailwind v4 + lucide-react, React Flow + ELK, CodeMirror 6, dnd-kit, Zustand, zod v4, `yaml`, unified/remark, MCP TypeScript SDK v2, Vitest, fast-check, Playwright.
+- Apply YAGNI. Build the current milestone only. Prefer established libraries over custom code. **Use shadcn/ui components for all generic UI** (add them with the shadcn CLI). Never hand-build buttons, dialogs, menus, tables or similar. The exceptions are the core contract pieces (surgical serialisation, write protocol, policy, diff/merge), which are deliberately ours.
 - Act as an engineer: inspect first, find the actual problem, decide, implement, verify. Ask only when missing information materially changes scope.
 
 ## Where things are (read only what the task needs)

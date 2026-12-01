@@ -671,6 +671,7 @@ Session TTL hard-coded to 24h — see thread-02.
 ## 17. Suggested implementation stack
 
 - Tauri v2, React, TypeScript and Vite for the desktop shell and UI.
+- **shadcn/ui (Radix base) on Tailwind CSS v4** for all generic UI components, plus lucide-react icons, cmdk (command palette), Sonner (toasts), TanStack Table and react-resizable-panels. No hand-built generic components (technical-spec §14).
 - React Flow with ELK.js for graph rendering and layout. Incremental layout, directional insertion and pinned nodes are implemented separately.
 - A custom structured layout editor using CSS Flexbox and Grid.
 - dnd-kit for the Kanban board and sortable component trees.
