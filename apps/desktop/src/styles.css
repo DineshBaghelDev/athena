@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant data-horizontal (&[data-orientation='horizontal']);
+@custom-variant data-vertical (&[data-orientation='vertical']);
+@custom-variant data-open (&[data-state='open']);
+@custom-variant data-closed (&[data-state='closed']);
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--foreground);
+  --color-muted: var(--secondary);
+  --color-muted-foreground: #545d70;
+  --color-accent: #edf2ff;
+  --color-accent-foreground: #202a43;
+  --color-popover: var(--background);
+  --color-popover-foreground: var(--foreground);
+  --color-border: #d8dce5;
+  --color-input: #c7cdd9;
+  --color-ring: #748ee0;
+  --color-destructive: #b42318;
+}
+
+:root {
+  --background: #fff;
+  --foreground: #121424;
+  --primary: #164fe0;
+  --primary-foreground: #fff;
+  --secondary: #eeeff2;
+}
+
+@layer base {
+  * { border-color: var(--color-border); }
+  button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
+  body { margin: 0; min-width: 320px; }
+}

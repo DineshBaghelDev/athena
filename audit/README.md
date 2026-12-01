@@ -21,3 +21,15 @@ Verification evidence. Records only checks that actually ran.
 | --- | --- |
 | Context7: shadcn/ui | CLI v4 supports `init --base radix` (or Base UI). Vite setup uses `tailwindcss` + `@tailwindcss/vite` and an `@` alias. Components are added with `npx shadcn@latest add <name>`. |
 | Implementation | Not started. A version lookup (`npm view`) was stopped at the user's request, and no files were scaffolded. |
+
+## 2026-12-01: Northstar prototype
+
+| Check | Result |
+| --- | --- |
+| Workflow and stdio (`pnpm test`) | Five tests passed. Covered diagram additions, approval gating, feedback and reset, failed verification, the complete demo, and MCP initialization and calls. |
+| Production bundle (`pnpm build`) | Strict TypeScript and Vite build passed. Opened the built app with `pnpm preview` in the in-app browser and checked the rendered proposal. |
+| Browser workflow | In-app browser at 1536 × 1024 and the default 910 × 678 viewport. Compared Current and Proposed, opened the scoped context, approved, simulated a claim, reported checks, and verified the task. Also checked feedback, reset and inspector visibility. |
+| Mobile | At 390 × 844, the layout stacked without horizontal overflow and approval opened the Ready task. |
+| Agent CLI | `demo` reached Done, and `task next` returned no candidate until the sample approval was enabled. Parsed JSON output for `demo` and the approved context pack. |
+
+The desktop rendering was compared with the design concept at 1536 × 1024. The three pane widths, toolbar height, title and inspector typography, dot grid and node spacing, and placement of the approval actions were checked. The comparison exposed extra spacing inside the node labels and missing divider lines, which were corrected. The implemented graph follows the two-way retry route from the fixture. The footer shows the actual sample file path and a sample status, and the inspector has a working hide control.
