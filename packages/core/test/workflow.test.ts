@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { diagramRanks } from '../src/diagram-layout.ts';
+import { diagramBox, diagramRanks, nearestBoxPosition, routeDiagramWire } from '../src/diagram-layout.ts';
 import { appendFrontmatterLinks, contextPack, diagramDiff, editFields, loadWorkspace, readDiagram, readDocument, type Source } from '../src/workspace.ts';
 import { human, nextTask, planAction, WorkspaceError } from '../src/workflow.ts';
 
@@ -84,11 +84,14 @@ test('connected add and rename edit only the diagram block and keep its YAML com
   const input = files.map((file) => file.path === initial.path ? { ...file, text: source, hash: hash(source) } : file);
   const ws = loadWorkspace(input, 'diagram', 'northstar');
   const base = ws.diagrams[0].hash;
-  const add = { type: 'edit-node', target: initial.id, base, text: 'Delivery receipts', connection: { anchor: 'worker', side: 'right' } };
+  const add = { type: 'edit-node', target: initial.id, base, text: 'Delivery receipts', nodeKind: 'database',
+    connection: { anchor: 'worker', side: 'right' }, position: { x: 560, y: 330 } };
   const edit = planAction(ws, add, human, Date.now(), 'receipt').edits[0];
   const { doc } = readDocument({ ...edit, hash: hash(edit.text) });
   const added = readDiagram(doc);
   assert.equal(added.model.nodes.at(-1)?.text, 'Delivery receipts');
+  assert.equal(added.model.nodes.at(-1)?.type, 'database');
+  assert.deepEqual(added.model.overrides?.at(-1), { id: 'node-receipt', pinned: true, x: 560, y: 330 });
   assert.deepEqual(added.model.nodes.at(-1)?.meta?.athenaPlacement, { anchor: 'worker', side: 'right' });
   assert.deepEqual(added.model.edges.at(-1), { id: 'edge-receipt', from: 'worker', to: 'node-receipt' });
   assert.match(edit.text, /# keep layout/);
@@ -98,6 +101,8 @@ test('connected add and rename edit only the diagram block and keep its YAML com
   const renamed = planAction(updated, { type: 'edit-node', target: doc.id, base: doc.hash, text: 'Receipts', node: 'node-receipt' }, human, Date.now(), 'rename');
   assert.match(renamed.edits[0].text, /text: Receipts/);
   assert.throws(() => planAction(ws, add, agent, Date.now(), 'agent'), (error) => error instanceof WorkspaceError && error.code === 'proposal_required');
+  assert.throws(() => planAction(ws, { ...add, nodeKind: 'decision' }, human, Date.now(), 'invalid'),
+    (error) => error instanceof WorkspaceError && error.code === 'validation_failed');
 });
 
 test('diagram placement and history preserve prose and reject a stale base', () => {
@@ -126,4 +131,15 @@ test('automatic layout ranks use connections and also place disconnected cycles'
     nodes: [...diagram.nodes, extra('cycle-a'), extra('cycle-b')],
     edges: [...diagram.edges, { id: 'forward', from: 'cycle-a', to: 'cycle-b' }, { id: 'back', from: 'cycle-b', to: 'cycle-a' }],
   }), [['producer', 'cycle-a'], ['api', 'cycle-b'], ['events'], ['worker']]);
+});
+
+test('a drop stays near the pointer and a connector detours around an intervening box', () => {
+  const pinned = [{ x: 0, y: 0 }, { x: 270, y: 0 }];
+  assert.deepEqual(nearestBoxPosition({ x: 270, y: 12 }, pinned), { x: 270, y: 110 });
+  const route = routeDiagramWire(pinned[0], 'right', { x: 540, y: 0 }, 'left', [pinned[1]]);
+  assert.ok(route);
+  const crossing = route.slice(1).filter((point, index) => Math.min(point.x, route[index].x) < 270 + diagramBox.width &&
+    Math.max(point.x, route[index].x) > 270);
+  assert.ok(crossing.length);
+  assert.ok(crossing.every(({ y }) => y < 0 || y > diagramBox.height));
 });

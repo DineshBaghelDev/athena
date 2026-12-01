@@ -67,3 +67,13 @@ The test used a separate writable workspace. The default Northstar project was l
 | Navigation and layout | Opened a task with Ctrl+K and closed its details with Escape. At 390 × 844 the review was reachable below the shorter canvas with no horizontal page overflow, and Close review returned to editing. No browser warnings or errors were recorded in the final handoff check. |
 | Unchanged workspace polling | Five same-project conditional requests through Node fetch returned 304. Median local response time was 153 ms before and 6 ms after. A CLI claim was visible to the workspace API with filesystem polling active. |
 | Tests and build | All 11 tests and the strict TypeScript/Vite build passed. New checks cover graph ranks driven by actual connections, disconnected cycles, manual placement, and CAS-safe history restore. |
+
+## 2026-12-01 — Direct connector creation and clean start
+
+| Check | Result |
+| --- | --- |
+| Canvas editing | Pulled a connector with the native pointer onto an occupied spot. The existing automatic box moved, and the new box opened at the drop. Verified that the first key typed went straight into the box, then selected a type and saved with Enter. A click on the handle also focused the label and Escape discarded the draft. |
+| Layout and persistence | The saved diagram reopened with six nonoverlapping boxes and five routed connectors. Undo removed the added box and connector and redo restored both. |
+| Review | Submitted a new diagram change through the CLI as a test agent. It appeared under Needs review and applied from the browser. The manual proposal form was absent. |
+| Clean start | Opened the separate blank project in the browser, confirmed the canvas and board were empty, and confirmed zero nodes, edges, tasks, and proposals through the workspace API. |
+| Tests and build | All 13 tests passed, including blank initialization, retained user records, persisted node type and placement, and connector detours. The TypeScript/Vite build passed and the design detector returned no findings. |

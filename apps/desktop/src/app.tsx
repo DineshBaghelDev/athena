@@ -1,16 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Clipboard, Ellipsis, FileText, GitPullRequest, X } from 'lucide-react';
+import { Clipboard, FileText, GitPullRequest, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { DiagramCanvas } from '@/components/diagram';
 import { JumpDialog } from '@/components/jump';
-import { NewProposal, ProposalInspector, RequestChanges } from '@/components/review';
+import { ProposalInspector, RequestChanges } from '@/components/review';
 import { Explorer, StatusBar, Titlebar, type Screen } from '@/components/shell';
 import { TaskBoard } from '@/components/task-board';
 import { useWorkspace } from '@/workspace';
-import { markdownSections, type DiagramDocument, type Proposal } from '../../../packages/core/src/workspace.ts';
+import { markdownSections, type Proposal } from '../../../packages/core/src/workspace.ts';
 import type { Action } from '../../../packages/core/src/workflow.ts';
 
 type DiagramVersion = 'current' | 'proposed' | 'before';
@@ -27,7 +26,6 @@ export function App() {
   const [proposalId, setProposalId] = useState<string>();
   const [taskId, setTaskId] = useState<string | null>(null);
   const [request, setRequest] = useState<Proposal | null>(null);
-  const [newProposal, setNewProposal] = useState<DiagramDocument | null>(null);
   const [connect, setConnect] = useState(false);
   const [jump, setJump] = useState(false);
   const [histories, setHistories] = useState<Record<string, DiagramHistory>>({});
@@ -59,6 +57,7 @@ export function App() {
   const note = workspace.documents.find(({ id, type }) => type === 'doc' && id === noteId) ??
     workspace.documents.find(({ type }) => type === 'doc');
   const showReview = screen === 'diagram' && inspector && !!proposal && (!proposal.target || proposal.target.id === diagram?.id);
+  const waitingReview = !showReview && pending?.target?.id === diagram?.id ? pending : undefined;
   const comparing = showReview && !!proposal?.proposed;
   const canShowBefore = comparing && !!proposal?.original && diagram?.hash !== proposal.original.hash;
   const activeVersion = comparing && (version !== 'before' || canShowBefore) ? version : 'current';
@@ -146,17 +145,11 @@ export function App() {
               <>
                 <header className="surface-bar">
                   <div className="surface-title"><h1>{diagram?.title ?? 'Diagrams'}</h1>{diagram?.description && <p>{diagram.description}</p>}</div>
-                  <div className="toolbar-actions">
+                  {(showReview || waitingReview) && <div className="toolbar-actions">
                     {showReview && <Button variant="ghost" size="icon-sm" className="mobile-review-close" aria-label="Close review" onClick={() => setInspector(false)}><X /></Button>}
-                    {!inspector && proposal && <Button variant="outline" size="sm" className="review-trigger" aria-label="Review proposal"
-                      onClick={() => openReview(proposal.id)}><GitPullRequest /><span>Review proposal</span></Button>}
-                    {diagram && !showReview && <DropdownMenu>
-                      <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="Diagram actions" title="Diagram actions"><Ellipsis /></Button></DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem disabled={busy} onSelect={() => { dismissError(); setNewProposal(diagram); }}><GitPullRequest />New proposal</DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>}
-                  </div>
+                    {waitingReview && <Button variant="outline" size="sm" className="review-trigger" aria-label="Review changes"
+                      onClick={() => openReview(waitingReview.id)}><GitPullRequest /><span>Review changes</span></Button>}
+                  </div>}
                 </header>
                 {diagram && original && activeDiagram ? <>
                   {comparing && <div className="review-version-bar"><ToggleGroup type="single" variant="outline" spacing={0} value={activeVersion} onValueChange={(value) => {
@@ -198,9 +191,6 @@ export function App() {
       <StatusBar workspace={workspace} path={currentPath ?? 'project.md'} saving={saving} connected={!connectionError} />
       {request && <RequestChanges proposal={request} onClose={() => { setRequest(null); dismissError(); }}
         onSave={async (action) => { const id = await apply(action); if (id) setProposalId(id); return id; }} saving={busy} error={actionError} />}
-      {newProposal && <NewProposal diagram={newProposal} drafts={workspace.tasks.filter(({ status }) => status === 'draft')}
-        onClose={() => { setNewProposal(null); dismissError(); }}
-        onSave={async (action) => { const id = await apply(action); if (id) openReview(id); return id; }} saving={busy} error={actionError} />}
       {connect && <ConnectAgent root={workspace.directory} onClose={() => setConnect(false)} />}
       {jump && <JumpDialog workspace={workspace} close={() => setJump(false)} choose={(destination) => {
         if (destination.kind === 'proposal') openReview(destination.id);

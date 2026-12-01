@@ -93,11 +93,13 @@ button:focus-visible, [role='button']:focus-visible, input:focus-visible, textar
 .diagram-canvas:focus-visible { outline: 1px solid #9aadda; outline-offset: -1px; }
 .diagram-canvas .react-flow__background { opacity: .88; }
 .system-node {
-  position: relative; width: 214px; min-height: 82px; display: flex; align-items: center; gap: 12px;
+  position: relative; width: 100%; height: 100%; display: flex; align-items: center; gap: 12px;
   padding: 12px 15px; background: #fff; border: 1px solid #a8b4c9; border-radius: 10px; color: var(--ink); cursor: pointer;
 }
 .diagram-canvas[data-editable='true'] .system-node { cursor: grab; }
 .diagram-canvas .react-flow__node.dragging .system-node { cursor: grabbing; }
+.diagram-canvas[data-pulling='true'] .react-flow__pane, .diagram-canvas[data-pulling='true'] .node-insert { cursor: grabbing; }
+.diagram-canvas .system-node[data-editing='true'] { cursor: default; }
 .system-node[data-change='added'] { border-color: #65a58a; background: #effaf4; }
 .system-node[data-change='changed'] { border-color: #5983dd; background: var(--selected); }
 .system-node[data-selected='true'] { border-color: #3764ce; outline: 1px solid #3764ce; }
@@ -106,7 +108,7 @@ button:focus-visible, [role='button']:focus-visible, input:focus-visible, textar
 .system-label { display: grid; gap: 3px; min-width: 0; }
 .system-label strong {
   font-size: 15px; line-height: 1.2; font-weight: 680; display: -webkit-box; -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere;
+  -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
 }
 .system-label span { font-size: 12px; color: var(--muted-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .system-node .system-port { width: 8px; height: 8px; border: 1px solid #6f7e96; background: #fff; pointer-events: none; opacity: 0; }
@@ -115,7 +117,7 @@ button:focus-visible, [role='button']:focus-visible, input:focus-visible, textar
 
 .node-insert {
   position: absolute; z-index: 4; width: 26px; height: 26px; border-color: #8dacee; border-radius: 50%;
-  color: var(--selected-ink); background: #fff;
+  color: var(--selected-ink); background: #fff; cursor: grab; touch-action: none;
 }
 .node-insert:hover { background: var(--selected); color: var(--selected-ink); }
 .node-insert svg { width: 14px; height: 14px; }
@@ -132,12 +134,18 @@ button:focus-visible, [role='button']:focus-visible, input:focus-visible, textar
 .canvas-dock [data-slot='button'] { min-height: 29px; }
 .tool-divider { height: 17px; width: 1px; margin-inline: 3px; flex: none; background: var(--rule); }
 .canvas-scale { width: 34px; flex: none; text-align: center; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted-ink); }
-.diagram-draft {
-  position: absolute; width: 214px; min-height: 82px; z-index: 1001; padding: 10px 8px;
-  display: flex; align-items: center; gap: 4px; pointer-events: auto;
-  border: 2px solid #3968d4; border-radius: 10px; background: #fff;
+.node-label-edit { flex: 1; }
+.node-edit-name {
+  font-size: 15px; line-height: 1.2; font-weight: 680; white-space: nowrap; overflow: hidden;
+  outline: none; cursor: text; user-select: text; caret-color: #315bd6;
 }
-.diagram-draft input { padding-inline: 6px; font-size: 14px; }
+.node-edit-name:empty::before { content: attr(data-placeholder); color: var(--muted-ink); pointer-events: none; }
+.node-kind-button { justify-self: start; min-height: 20px; padding-inline: 0 4px; color: var(--muted-ink); }
+.node-kind-button svg { width: 12px; height: 12px; }
+.connector-wire { position: absolute; inset: 0 auto auto 0; overflow: visible; pointer-events: none; }
+.connector-wire path { stroke: #315bd6; stroke-width: 2.4; stroke-linecap: round; fill: none; }
+.connector-wire circle { fill: #315bd6; }
+.canvas-first-node { position: absolute; z-index: 5; top: 50%; left: 50%; transform: translate(-50%, -50%); }
 
 .review-panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-left: 1px solid var(--rule); background: var(--surface); }
 .review-top, .task-panel-bar {
@@ -145,7 +153,6 @@ button:focus-visible, [role='button']:focus-visible, input:focus-visible, textar
 }
 .review-top h2, .task-panel-bar > span { margin-right: auto; font-size: 13px; font-weight: 670; }
 .review-top [data-slot='button'], .task-panel-bar [data-slot='button'] { color: var(--muted-ink); }
-.proposal-id { color: var(--quiet-ink); font-size: 11px; white-space: nowrap; }
 .review-body { flex: 1; padding: 16px 15px; overflow: auto; }
 .review-body h3 { font-weight: 680; font-size: 19px; line-height: 1.22; letter-spacing: -.025em; overflow-wrap: anywhere; }
 .author-line { margin-top: 9px; display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted-ink); }

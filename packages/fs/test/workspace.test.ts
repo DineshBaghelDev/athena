@@ -12,10 +12,27 @@ import { initializeWorkspace, openWorkspace } from '../src/northstar.ts';
 const run = promisify(execFile);
 const cli = fileURLToPath(new URL('../../cli/src/main.ts', import.meta.url));
 
+test('a fresh workspace starts with only a blank diagram and preserves records on reinitialization', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'athena-blank-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await initializeWorkspace(root);
+  const store = await openWorkspace(root);
+  const blank = await store.read();
+  assert.deepEqual(blank.documents.map(({ type }) => type).sort(), ['diagram', 'project']);
+  assert.deepEqual(blank.diagrams[0].model.nodes, []);
+  assert.deepEqual(blank.diagrams[0].model.edges, []);
+  await store.apply({ type: 'edit-node', target: blank.diagrams[0].id, base: blank.diagrams[0].hash, text: 'First box' }, human);
+  await initializeWorkspace(root, { sample: true });
+  const saved = await store.read();
+  assert.equal(saved.diagrams[0].model.nodes[0].text, 'First box');
+  assert.equal(saved.tasks.length, 0);
+  assert.equal(saved.proposals.length, 0);
+});
+
 test('two processes cannot claim the same task and disk changes are visible to another reader', { timeout: 45_000 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'athena-workspace-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await initializeWorkspace(root);
+  await initializeWorkspace(root, { sample: true });
   const store = await openWorkspace(root);
   let ws = await store.read();
   const proposal = ws.proposals[0];
@@ -50,7 +67,7 @@ test('a project input path cannot escape through traversal or a directory link',
   const root = await mkdtemp(join(tmpdir(), 'athena-boundary-'));
   const outside = await mkdtemp(join(tmpdir(), 'athena-outside-'));
   t.after(async () => { await rm(root, { recursive: true, force: true }); await rm(outside, { recursive: true, force: true }); });
-  await initializeWorkspace(root);
+  await initializeWorkspace(root, { sample: true });
   await writeFile(join(outside, 'private.md'), '# Outside', 'utf8');
   await symlink(outside, join(root, 'redirected'), process.platform === 'win32' ? 'junction' : 'dir');
   const store = await openWorkspace(root);

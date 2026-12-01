@@ -12,6 +12,7 @@ Updated: 2026-12-01
 - The browser, CLI, and stdio server now share a writable Markdown workspace. The working slice includes proposal creation and review, task creation and claims, context packs, reported checks, and verification. It covers parts of M2-02 through M2-11 and the whole-diagram review path.
 - Kanban cards move between columns and reorder within them with pointer or keyboard input. The diagram opens on Current and supports inline directional creation, placement on blank canvas, and renaming. These cover the drag portion of M2-01 and the directional creation portion of M3.
 - The board previews the exact drop position and opens task details on demand. The canvas arranges connected nodes, saves manual placement, and supports session undo and redo. A workspace switcher opens tasks, diagrams, documents, and reviews by name or ID.
+- Pulling a connector from a canvas box reserves a placement and opens its label for direct typing. The workspace opens blank by default and surfaces only pending agent changes in the review navigation.
 
 ## Active
 

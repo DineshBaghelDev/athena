@@ -77,6 +77,12 @@ const diagramSchema = z.looseObject({
 
 export type Diagram = z.infer<typeof diagramSchema>;
 export type DiagramNode = z.infer<typeof diagramNode>;
+export const diagramNodeKinds = {
+  architecture: ['service', 'client', 'function', 'database', 'cache', 'queue', 'storage', 'external', 'actor', 'note'],
+  flowchart: ['process', 'start', 'end', 'decision', 'io', 'database', 'subprocess', 'note'],
+  mindmap: ['topic', 'note'],
+  state: ['state', 'start', 'end', 'note'],
+} as const satisfies Record<Diagram['kind'], readonly string[]>;
 export type Check = z.infer<typeof checkSchema>;
 export type Source = { path: string; text: string; hash: string };
 export type Document = Omit<z.infer<typeof metadata>, 'title'> & Source & { title: string; body: string };

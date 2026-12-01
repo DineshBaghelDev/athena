@@ -11,7 +11,7 @@ import { initializeWorkspace, openWorkspace } from '../../fs/src/northstar.ts';
 
 test('stdio actions and human decisions share persisted proposals, claims, checks, and task state', { timeout: 45_000 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'athena-mcp-'));
-  await initializeWorkspace(root);
+  await initializeWorkspace(root, { sample: true });
   const store = await openWorkspace(root);
   const path = fileURLToPath(new URL('../src/main.ts', import.meta.url));
   const server = spawn(process.execPath, [path, '--root', root, '--agent', 'Test agent'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });

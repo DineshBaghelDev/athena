@@ -7,7 +7,7 @@ import { initializeWorkspace, openWorkspace } from '../../fs/src/northstar.ts';
 const help = 'Athena · Local Markdown workspace\n\n' + [
   'pnpm athena [--root <folder>] [--agent <name>] [--json] <command>',
   '',
-  'init                              Create a starter workspace',
+  'init [--sample]                    Create a blank workspace or opt into the sample',
   'ls                                List workspace documents',
   'show <id>                         Read Markdown and its hash',
   'validate                          Check workspace files',
@@ -31,7 +31,7 @@ async function main() {
     allowPositionals: true,
     options: {
       root: { type: 'string' }, agent: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean' },
-      base: { type: 'string' }, title: { type: 'string' }, summary: { type: 'string' }, task: { type: 'string' },
+      base: { type: 'string' }, title: { type: 'string' }, summary: { type: 'string' }, task: { type: 'string' }, sample: { type: 'boolean' },
     },
   });
   const [command, first, second, third] = positionals;
@@ -42,7 +42,9 @@ async function main() {
 
   if (command === 'init') {
     if (actor.kind === 'agent') throw new WorkspaceError('policy_denied', 'A human must initialize the workspace.');
-    const directory = await initializeWorkspace(values.root ?? first);
+    const path = values.root ?? first ?? process.env.ATHENA_ROOT;
+    if (values.sample) need(path, 'Pass --root to choose a folder for the sample workspace.');
+    const directory = await initializeWorkspace(path, { sample: values.sample });
     print({ directory }, 'Workspace: ' + directory);
     return;
   }

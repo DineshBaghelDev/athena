@@ -5,10 +5,10 @@ import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unli
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { planAction, WorkspaceError, type Actor, type Edit } from '../../core/src/workflow.ts';
-import { loadWorkspace, type Diagnostic, type Workspace } from '../../core/src/workspace.ts';
+import { loadWorkspace, makeMarkdown, type Diagnostic, type Workspace } from '../../core/src/workspace.ts';
 
 const sample = fileURLToPath(new URL('../../../fixtures/projects/northstar/.athena/', import.meta.url));
-export const defaultRoot = fileURLToPath(new URL('../../../.athena-workspaces/northstar', import.meta.url));
+export const defaultRoot = fileURLToPath(new URL('../../../.athena-workspaces/workspace', import.meta.url));
 const managed = ['tasks', 'docs', 'diagrams', 'runs', 'proposals'];
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const digest = (bytes: Uint8Array | string) => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
@@ -207,7 +207,21 @@ async function readWorkspace(root: string): Promise<Workspace> {
   return loadWorkspace(files, revision, root, diagnostics);
 }
 
-export async function initializeWorkspace(path = process.env.ATHENA_ROOT || defaultRoot) {
+async function workspaceStarter(includeSample: boolean): Promise<Edit[]> {
+  if (!includeSample) return [
+    { path: 'diagrams/untitled.md', base: null, text: makeMarkdown({ schema: 1, id: 'diagram-untitled', type: 'diagram', title: 'Untitled diagram' },
+      '```athena-diagram\nversion: 1\nkind: architecture\ndirection: LR\nnodes: []\nedges: []\n```') },
+    { path: 'project.md', base: null, text: makeMarkdown({ schema: 1, id: 'workspace', type: 'project', title: 'Workspace' }) },
+  ];
+  const paths: string[] = [];
+  await walk(sample, '', paths, []);
+  paths.sort((a, b) => Number(a === 'project.md') - Number(b === 'project.md'));
+  return Promise.all(paths.map(async (file) => ({
+    path: file, base: null, text: decoder.decode(await readFile(join(sample, ...relativeParts(file)))),
+  })));
+}
+
+export async function initializeWorkspace(path = process.env.ATHENA_ROOT || defaultRoot, options: { sample?: boolean } = {}) {
   await mkdir(resolve(path), { recursive: true });
   const root = await realpath(resolve(path));
   await withLock(root, async () => {
@@ -217,13 +231,7 @@ export async function initializeWorkspace(path = process.env.ATHENA_ROOT || defa
       const entries = await readdir(athena);
       if (entries.length) throw new WorkspaceError('exists', 'This folder already has an .athena directory without a project file.');
     }
-    const paths: string[] = [];
-    await walk(sample, '', paths, []);
-    paths.sort((a, b) => Number(a === 'project.md') - Number(b === 'project.md'));
-    const edits = await Promise.all(paths.map(async (file) => ({
-      path: file, base: null, text: decoder.decode(await readFile(join(sample, ...relativeParts(file)))),
-    })));
-    await writePlan(root, edits);
+    await writePlan(root, await workspaceStarter(!!options.sample));
   });
   return root;
 }

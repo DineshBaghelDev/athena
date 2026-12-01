@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { appendFrontmatterLinks, appendMarkdown, checkSchema, diagramDiff, docId, editDiagramNode, editFields, elementId, hashValue, makeMarkdown, nodeSides, readDiagram, readDocument, replaceDiagram, setDiagramModel, setNodePositions, stages, type Source, type Task, type TaskStage, type Workspace } from './workspace.ts';
+import { appendFrontmatterLinks, appendMarkdown, checkSchema, diagramDiff, diagramNodeKinds, docId, editDiagramNode, editFields, elementId, hashValue, makeMarkdown, nodeSides, readDiagram, readDocument, replaceDiagram, setDiagramModel, setNodePositions, stages, type Source, type Task, type TaskStage, type Workspace } from './workspace.ts';
 
 export const actorName = z.string().trim().min(1).max(80).regex(/^[^\p{C}]+$/u);
 const titleText = z.string().trim().min(1).max(150);
@@ -20,6 +20,7 @@ export const actionSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('edit-node'), ...diagramKey, text: z.string().trim().min(1).max(300),
     node: elementId.optional(), connection: z.object({ anchor: elementId, side: z.enum(nodeSides) }).optional(),
+    nodeKind: z.string().min(1).max(32).optional(),
     position: z.object({ x: coordinate, y: coordinate }).optional(),
   }),
   z.object({ type: z.literal('move-node'), ...diagramKey, node: elementId, x: coordinate, y: coordinate,
@@ -214,9 +215,11 @@ export function planAction(workspace: Workspace, input: unknown, actor: Actor, n
     const connection = action.connection;
     requireThat(!connection || diagram.model.nodes.some(({ id }) => id === connection.anchor), 'not_found', 'The node to connect from could not be found.');
     const id = 'node-' + nonce;
-    const kind = { architecture: 'service', flowchart: 'process', mindmap: 'topic', state: 'state' } as const;
+    const kinds: readonly string[] = diagramNodeKinds[diagram.model.kind];
+    const type = action.nodeKind ?? kinds[0];
+    requireThat(kinds.includes(type), 'validation_failed', 'Choose a box type available for this diagram.');
     const text = editDiagramNode(diagram.text, {
-      node: { id, text: action.text, type: kind[diagram.model.kind], ...(connection ? { meta: { athenaPlacement: connection } } : {}) },
+      node: { id, text: action.text, type, ...(connection ? { meta: { athenaPlacement: connection } } : {}) },
       edge: connection ? { id: 'edge-' + nonce, from: connection.anchor, to: id } : undefined,
       position: action.position,
     });

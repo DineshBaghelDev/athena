@@ -104,7 +104,7 @@ export function TaskBoard({ workspace, selectedId, selectedDiagram, onSelect, on
           <div className="task-actions">
             <Button variant="outline" onClick={() => { setCopyStatus(''); setPackOpen(true); }}><FileText />View context pack</Button>
             {selected.status === 'draft' && (proposal
-              ? <Button onClick={() => onReview(proposal.id)}>Review proposal<ArrowRight /></Button>
+              ? <Button onClick={() => onReview(proposal.id)}>Review changes<ArrowRight /></Button>
               : <Button disabled={saving} onClick={() => void onAction({ type: 'ready', task: selected.id, base: selected.hash })}>Mark Ready</Button>)}
             {availableToClaim(workspace, selected) &&
               <Button disabled={saving} onClick={() => void onAction({ type: 'claim', task: selected.id, base: selected.hash })}>Claim task</Button>}

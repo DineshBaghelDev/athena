@@ -38,7 +38,6 @@ export function Explorer({ workspace, screen, selected, proposal, navigate, open
 }) {
   const notes = workspace.documents.filter(({ type }) => type === 'doc');
   const pending = workspace.proposals.filter(({ status }) => status === 'open');
-  const history = workspace.proposals.filter(({ status }) => status !== 'open');
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
   return (
     <aside className="explorer" aria-label="Project explorer">
@@ -75,21 +74,10 @@ export function Explorer({ workspace, screen, selected, proposal, navigate, open
             </CollapsibleContent>
           </Collapsible>
         </div>
-        {(pending.length > 0 || history.length > 0) && <div className="proposal-nav">
-          <h3 className="nav-label">Reviews{pending.length > 0 && <span>{pending.length}</span>}</h3>
+        {pending.length > 0 && <div className="proposal-nav">
+          <h3 className="nav-label">Needs review <span>{pending.length}</span></h3>
           {pending.map(({ id, title }) => <Button key={id} variant="ghost" className="nav-entry attention-entry" title={title}
             aria-pressed={proposal === id} onClick={() => openReview(id)}><CircleDot /><span>{title}</span></Button>)}
-          {history.length > 0 && (
-            <Collapsible defaultOpen={history.some(({ id }) => id === proposal)}>
-              <CollapsibleTrigger asChild>
-                <Button variant="ghost" className="nav-entry folder-entry"><ChevronRight className="folder-caret" /><Folder />History</Button>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                {history.map(({ id, title }) => <Button key={id} variant="ghost" className="nav-entry file-entry" title={title}
-                  aria-pressed={proposal === id} onClick={() => openReview(id)}><FileText /><span>{title}</span></Button>)}
-              </CollapsibleContent>
-            </Collapsible>
-          )}
         </div>}
         {workspace.diagnostics.length > 0 && <details className="file-issues">
           <summary>{workspace.diagnostics.length} file {workspace.diagnostics.length === 1 ? 'issue' : 'issues'}</summary>

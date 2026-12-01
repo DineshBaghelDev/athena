@@ -3,11 +3,9 @@ import { ArrowRight, Check, Minus, PanelRightClose, Pencil, Plus, SquareCheckBig
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { Textarea } from '@/components/ui/textarea';
-import { diagramDiff, stageLabels, type DiagramDocument, type Proposal, type Task } from '../../../../packages/core/src/workspace.ts';
+import { diagramDiff, stageLabels, type Proposal, type Task } from '../../../../packages/core/src/workspace.ts';
 import type { Action } from '../../../../packages/core/src/workflow.ts';
 
 export function ProposalInspector({ proposal, linked, selected, onSelect, onOpenTask, onApprove, onRequest, onClose, disabled }: {
@@ -32,9 +30,8 @@ export function ProposalInspector({ proposal, linked, selected, onSelect, onOpen
   return (
     <aside className="review-panel" aria-labelledby="review-heading">
       <div className="review-top">
-        <h2 id="review-heading">Review proposal</h2>
-        {open && <span className="proposal-id">Open</span>}
-        <Button variant="ghost" size="icon-sm" title="Hide proposal" aria-label="Hide proposal" onClick={onClose}><PanelRightClose /></Button>
+        <h2 id="review-heading">Review changes</h2>
+        <Button variant="ghost" size="icon-sm" title="Close review" aria-label="Close review" onClick={onClose}><PanelRightClose /></Button>
       </div>
       <div className="review-body">
         <h3>{proposal.title}</h3>
@@ -69,7 +66,7 @@ export function ProposalInspector({ proposal, linked, selected, onSelect, onOpen
       <div className="review-actions">
         {open && (
           <>
-            <Button onClick={onApprove} disabled={disabled || !!proposal.issue || !proposal.proposed}>Approve proposal</Button>
+            <Button onClick={onApprove} disabled={disabled || !!proposal.issue || !proposal.proposed}>Approve changes</Button>
             <Button variant="outline" onClick={onRequest} disabled={disabled}>Request changes</Button>
           </>
         )}
@@ -107,63 +104,6 @@ export function RequestChanges({ proposal, onClose, onSave, error, saving }: {
           <DialogFooter>
             <Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={saving || !feedback.trim()}>Save feedback</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-export function NewProposal({ diagram, drafts, onClose, onSave, error, saving }: {
-  diagram: DiagramDocument; drafts: Task[]; onClose: () => void;
-  onSave: (action: Action) => Promise<string | null>; error: string; saving: boolean;
-}) {
-  const [title, setTitle] = useState('');
-  const [summary, setSummary] = useState('');
-  const [label, setLabel] = useState('');
-  const [parent, setParent] = useState('');
-  const [task, setTask] = useState('');
-  const chosen = drafts.find(({ id }) => id === task);
-  const source = diagram.model.nodes.find(({ id }) => id === parent);
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const node = 'node-' + crypto.randomUUID();
-    const model = {
-      ...diagram.model,
-      nodes: [...diagram.model.nodes, { id: node, type: 'service', text: label.trim() }],
-      edges: source ? [...diagram.model.edges, { id: 'edge-' + crypto.randomUUID(), from: source.id, to: node }] : diagram.model.edges,
-    };
-    const id = await onSave({ type: 'propose', target: diagram.id, base: diagram.hash, title, summary, task: task || undefined, content: { model } });
-    if (id) onClose();
-  }
-
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
-      <DialogContent className="wide-dialog">
-        <DialogHeader><DialogTitle>New diagram proposal</DialogTitle><DialogDescription>Add a node and send the updated diagram for review.</DialogDescription></DialogHeader>
-        <form className="feedback-form" onSubmit={(event) => void submit(event)}>
-          <label>Proposal title<Input value={title} onChange={(event) => setTitle(event.target.value)} required maxLength={150} /></label>
-          <label>Summary<Input value={summary} onChange={(event) => setSummary(event.target.value)} required maxLength={6000} /></label>
-          <label>New node name<Input value={label} onChange={(event) => setLabel(event.target.value)} required maxLength={150} /></label>
-          {!!diagram.model.nodes.length && <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button type="button" variant="outline">{source ? 'Connect from ' + source.text : 'Connect from an existing node (optional)'}</Button></DropdownMenuTrigger>
-            <DropdownMenuContent align="start"><DropdownMenuRadioGroup value={parent} onValueChange={setParent}>
-              <DropdownMenuRadioItem value="">No connection</DropdownMenuRadioItem>
-              {diagram.model.nodes.map(({ id, text }) => <DropdownMenuRadioItem key={id} value={id}>{text}</DropdownMenuRadioItem>)}
-            </DropdownMenuRadioGroup></DropdownMenuContent>
-          </DropdownMenu>}
-          {!!drafts.length && <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button type="button" variant="outline">{chosen ? chosen.title : 'Link a Draft task (optional)'}</Button></DropdownMenuTrigger>
-            <DropdownMenuContent align="start"><DropdownMenuRadioGroup value={task} onValueChange={setTask}>
-              <DropdownMenuRadioItem value="">No linked task</DropdownMenuRadioItem>
-              {drafts.map(({ id, title }) => <DropdownMenuRadioItem key={id} value={id}>{title}</DropdownMenuRadioItem>)}
-            </DropdownMenuRadioGroup></DropdownMenuContent>
-          </DropdownMenu>}
-          {error && <p className="workspace-error" role="alert">{error}</p>}
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
-            <Button type="submit" disabled={saving || !title.trim() || !summary.trim() || !label.trim()}>Submit proposal</Button>
           </DialogFooter>
         </form>
       </DialogContent>

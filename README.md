@@ -11,29 +11,29 @@ pnpm install
 pnpm dev
 ```
 
-Open [Athena](http://127.0.0.1:5173/). The first launch creates Northstar in `.athena-workspaces/northstar`. This is a writable starter project. Decisions, diagrams, tasks, claims, and run reports live in its `.athena/` folder.
+Open [Athena](http://127.0.0.1:5173/). The first launch creates `.athena-workspaces/workspace` with one empty diagram. Decisions, diagrams, tasks, claims, and run reports live in that project's `.athena/` folder.
 
-1. Open **Streaming retries**. Compare **Current** and **Proposed**. Approve the proposal or save feedback.
-2. Open the linked task. Approval moves it to **Ready**. Claim it in Athena or through an agent tool, and use **View context pack** for the acceptance criteria and applied diagram.
-3. Record the results of checks you actually ran. Passing all required checks moves the task to **Review**. **Verify and mark done** is the final human decision.
+1. Click **Add first box** and type its name. **Enter** saves and **Esc** cancels. Drag a **+** handle from a selected box to pull out its connector. Drop it, pick a box type, and type the label directly on the canvas. Click a **+** to add a connected box nearby.
+2. Agent changes submitted through the CLI or MCP appear under **Needs review**. Compare **Current** and **Proposed**, then approve or request changes. Approval moves a linked task to **Ready**. Use **Jump to** to reopen a past review.
+3. Claim a task in Athena or through an agent tool and open **View context pack** for its acceptance criteria. Record the results of checks you ran. Passing all required checks moves the task to **Review**. **Verify and mark done** makes the final human decision.
 
 Drag cards to reorder a column or move between stages. The insertion line marks where the card will land. A drop into **Review** opens the run form, and approval and verification gates still apply. With the keyboard, focus a card, pick it up with **Space**, move with the arrow keys, and drop with **Space**. Use **Ctrl+K** or **⌘K** to find a task, diagram, document, or review.
 
-On the Current diagram, drag nodes to move them or select a node and use a **+** on any side to add a connected node. Double-click open canvas to add a standalone node, or double-click a node to rename it. **Enter** saves the label and **Esc** cancels. Use Undo and Redo in the canvas toolbar for recent edits in this session. **Diagram actions → New proposal** opens the review workflow. The browser reads external Markdown changes automatically.
+Drag existing boxes to move them. Double-click open canvas to add a standalone box, or double-click a box to rename it. The canvas makes room for additions and routes connectors around boxes where space allows. Use Undo and Redo for recent canvas edits. The browser reads external Markdown changes automatically.
 
 ## Connect the CLI and MCP
 
-Run these from the Athena checkout. The CLI and MCP use the same Northstar folder as the app by default.
+Run these from the Athena checkout. The CLI and MCP use the same workspace folder as the app by default.
 
 ```sh
 pnpm athena ls
 pnpm athena --agent Codex task next
-pnpm athena --agent Codex task claim task-retry-routing
-pnpm athena pack task-retry-routing
+pnpm athena --agent Codex task claim TASK_ID
+pnpm athena pack TASK_ID
 pnpm athena --help
 ```
 
-The claim command requires a Ready task. Add `--json` for structured CLI output. The CLI can also submit a diagram proposal using a project-relative Markdown file. To report a run from the CLI, use `pnpm athena --agent Codex run record <task-id> <project-relative-report.json>` with a summary and a list of checks:
+Replace `TASK_ID` with the ID returned by `task next`. The claim command requires a Ready task. Add `--json` for structured CLI output. The CLI can also submit a diagram proposal using a project-relative Markdown file. To report a run from the CLI, use `pnpm athena --agent Codex run record <task-id> <project-relative-report.json>` with a summary and a list of checks:
 
 ```json
 {
@@ -54,7 +54,7 @@ For an MCP client, use `node` as the command and pass the absolute path to `pack
 
 ## Use another project
 
-Create a starter project with `pnpm athena init --root <folder>`, or point Athena at an existing supported `.athena/` workspace. Set `ATHENA_ROOT` before launching the browser app, and pass the same `--root` to CLI or MCP clients. In PowerShell:
+Create a blank project with `pnpm athena init --root <folder>`, or add `--sample` to create Northstar in a separate folder. You can also point Athena at an existing `.athena/` workspace. Set `ATHENA_ROOT` before launching the browser app, and pass the same `--root` to CLI or MCP clients. In PowerShell:
 
 ```powershell
 $env:ATHENA_ROOT = 'E:/Projects/northstar'
