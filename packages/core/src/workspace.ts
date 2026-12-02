@@ -1,9 +1,9 @@
-import { isMap, isNode, isScalar, isSeq, parse, parseDocument, stringify } from 'yaml';
+import { Document as YamlDocument, isMap, isNode, isScalar, isSeq, parse, parseDocument, stringify, visit } from 'yaml';
 import { z } from 'zod';
-import { docId, elementId } from './identifiers.ts';
+import { docId, elementId, hashValue } from './identifiers.ts';
 import { layoutContext, readLayout, screenPlan, type LayoutDocument } from './layout.ts';
 
-export { docId, elementId } from './identifiers.ts';
+export { docId, elementId, hashValue } from './identifiers.ts';
 
 export const stages = ['draft', 'ready', 'doing', 'review', 'done'] as const;
 export type TaskStage = (typeof stages)[number];
@@ -11,7 +11,6 @@ export const stageLabels: Record<TaskStage, string> = {
   draft: 'Draft', ready: 'Ready', doing: 'In progress', review: 'Review', done: 'Done',
 };
 
-export const hashValue = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 export const nodeSides = ['left', 'right', 'top', 'bottom'] as const;
 export type NodeSide = (typeof nodeSides)[number];
 const docType = z.enum(['project', 'diagram', 'layout', 'proposal', 'task', 'doc', 'run', 'settings']);
@@ -306,6 +305,60 @@ export function appendFrontmatterLinks(text: string, additions: string[]) {
   const endOfLine = next < 0 ? yaml.length : (yaml[next - 1] === '\r' ? next - 1 : next);
   const insertion = fresh.map((link) => span.eol + indent + '- ' + link).join('');
   return text.slice(0, span.start + endOfLine) + insertion + text.slice(span.start + endOfLine);
+}
+
+export function replaceFrontmatterLinks(text: string, refs: ReadonlySet<string>, replacement: string) {
+  const span = frontSpan(text);
+  const parsed = parseDocument(span.yaml);
+  if (parsed.errors.length || !isMap(parsed.contents)) throw new Error('Invalid frontmatter');
+  const values = z.array(z.string()).parse(parsed.toJS().links);
+  const removed = values.findIndex((value) => refs.has(value));
+  if (removed < 0) return text;
+  const existing = values.indexOf(replacement);
+  const keep = existing < 0 ? removed : existing;
+  const links: unknown = parsed.contents.get('links', true);
+  if (!isSeq(links) || !links.range) {
+    return editFields(text, { links: values.flatMap((value, index) => index === keep ? [replacement] : refs.has(value) ? [] : [value]) });
+  }
+  const changedNodes = new Set([links, ...links.items.filter((_, index) => refs.has(values[index]))]);
+  visit(parsed, { Alias(_, alias, path) {
+    if (!path.includes(links) && changedNodes.has(alias.resolve(parsed))) {
+      throw new Error('A linked task uses YAML aliases outside its links list. Update the aliases before removing this block.');
+    }
+  } });
+  if (existing < 0) {
+    const item = links.items[keep];
+    if (isScalar(item)) item.value = replacement;
+    else {
+      const updated = parsed.createNode(replacement);
+      if (isNode(item)) { updated.commentBefore = item.commentBefore; updated.comment = item.comment; }
+      links.items[keep] = updated;
+    }
+  }
+  const [start, end, commentEnd] = links.range;
+  const comments = links.items.flatMap((entry, index) => index !== keep && refs.has(values[index]) && isNode(entry)
+    ? [entry.commentBefore, entry.comment].filter(Boolean) : []);
+  const closingComments = links.comment?.split('\n') ?? [];
+  const outerComment = /#([^\r\n]*)/.exec(span.yaml.slice(end, commentEnd))?.[1];
+  if (outerComment !== undefined && closingComments.at(-1) === outerComment) closingComments.pop();
+  comments.push(...closingComments);
+  const retained = links.items[keep];
+  if (comments.length && isNode(retained)) retained.commentBefore = [...comments, retained.commentBefore].filter(Boolean).join('\n');
+  links.items = links.items.filter((_, index) => index === keep || !refs.has(values[index]));
+
+  const indent = ' '.repeat(start - (span.yaml.lastIndexOf('\n', start - 1) + 1));
+  const trailing = /(?:\r?\n[ \t]*)+$/.exec(span.yaml.slice(start, end))?.[0] ?? '';
+  links.anchor = undefined;
+  links.tag = undefined;
+  links.commentBefore = undefined;
+  links.comment = undefined;
+  links.spaceBefore = false;
+  const updated = new YamlDocument(links).toString({ lineWidth: 0, verifyAliasOrder: false }).trimEnd().replace(/\n/g, span.eol + indent);
+  const updatedText = text.slice(0, span.start + start) + updated + trailing + text.slice(span.start + end);
+  const after = parseDocument(frontSpan(updatedText).yaml);
+  if (after.errors.length) throw new Error('The linked task frontmatter could not be updated safely.');
+  after.toJS();
+  return updatedText;
 }
 
 export function makeMarkdown(fields: Record<string, unknown>, body = '') {

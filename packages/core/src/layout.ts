@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { isMap, isNode, isScalar, isSeq, parse, parseDocument, stringify, type YAMLMap } from 'yaml';
-import { docId, elementId } from './identifiers.ts';
+import { docId, elementId, hashValue } from './identifiers.ts';
 import type { Document } from './workspace.ts';
 
 export const layoutKinds = ['container', 'navbar', 'sidebar', 'heading', 'text', 'button', 'input', 'select', 'checkbox', 'card', 'list', 'table', 'image', 'divider'] as const;
@@ -163,7 +163,8 @@ export const layoutEdit = z.discriminatedUnion('operation', [
     }).optional() }),
   z.object({ operation: z.literal('move'), node: elementId, by: z.union([z.literal(-1), z.literal(1)]) }),
   z.object({ operation: z.literal('relocate'), node: elementId, parent: elementId, before: elementId.optional() }),
-  z.object({ operation: z.literal('remove'), node: elementId }),
+  z.object({ operation: z.literal('remove'), node: elementId,
+    keepTasks: z.array(z.object({ task: docId, base: hashValue })).optional() }),
 ]);
 export type LayoutEdit = z.infer<typeof layoutEdit>;
 export type LayoutBlockInput = Pick<Extract<LayoutEdit, { operation: 'add' }>, 'kind' | 'direction'>;

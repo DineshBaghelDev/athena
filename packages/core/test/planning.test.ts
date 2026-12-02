@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { layoutNodes } from '../src/layout.ts';
-import { human, nextTask, planAction, type Actor } from '../src/workflow.ts';
-import { contextPack, documentMarkdown, loadWorkspace, makeMarkdown, type Source } from '../src/workspace.ts';
+import { layoutMarkdown, layoutNodes, makeLayout } from '../src/layout.ts';
+import { human, layoutRemovalTasks, nextTask, planAction, type Actor } from '../src/workflow.ts';
+import { contextPack, documentMarkdown, loadWorkspace, makeMarkdown, replaceFrontmatterLinks, type Source } from '../src/workspace.ts';
 
 const digest = (text: string) => 'sha256:' + createHash('sha256').update(text).digest('hex');
 const agent = { kind: 'agent', name: 'Coding agent' } as const;
@@ -187,6 +187,58 @@ test('navigation blocks accept children and viewport sizing changes preserve oth
   });
   edit({ operation: 'update', node: sidebar, fields: {}, responsiveSize: { viewport: 'mobile', width: null, height: undefined } }, 'inherit');
   assert.deepEqual(find(sidebar).responsive?.mobile, { direction: 'column', hidden: false, height: 140 });
+});
+
+test('confirming block removal reattaches affected tasks and rejects stale confirmations', () => {
+  const target = 'layout-removal';
+  const layoutText = makeMarkdown({ schema: 1, id: target, type: 'layout', title: 'Metrics' }, layoutMarkdown(makeLayout('dashboard')));
+  const requirements = '## Requirements\r\n\r\nKeep my wording.\r\n\r\n## Acceptance criteria\r\n\r\n- Check the summary.\r\n';
+  const taskText = [
+    '\uFEFF---', 'schema: 1', 'id: task-existing', 'type: task', 'title: Build metrics # retain title comment', 'status: draft',
+    'links: # keep list comment',
+    '  - "layout-removal#metric-primary" # retained note',
+    '  - layout-removal#metric-secondary # second note',
+    '  - layout-removal#activity # unaffected link',
+    '  - layout-removal',
+    'extension: untouched', '---', '',
+  ].join('\r\n') + requirements;
+  const sources = [['layouts/' + target + '.md', layoutText], ['tasks/task-existing.md', taskText]]
+    .map(([path, text]) => ({ path, text, hash: digest(text) }));
+  const { current, apply } = project(sources);
+  const layout = current().layouts[0];
+  const metrics = [...layoutNodes(layout.model.root)].find(({ id }) => id === 'metrics')!;
+  const keepTasks = () => layoutRemovalTasks(current(), layout, metrics).map(({ id, hash }) => ({ task: id, base: hash }));
+  const action = { type: 'edit-layout', target, base: layout.hash, change: { operation: 'remove', node: metrics.id } };
+  assert.throws(() => apply(action, 'unsafe'), /linked to a task/);
+  assert.throws(() => apply({ ...action, change: { ...action.change, keepTasks: [{ task: 'task-existing', base: digest('stale') }] } }, 'stale'), /file changed/);
+  const earlier = keepTasks();
+  apply({ type: 'plan-layout', target, base: layout.hash, node: metrics.id }, 'new-task');
+  assert.throws(() => apply({ ...action, change: { ...action.change, keepTasks: earlier } }, 'race'), /linked tasks changed/);
+  assert.equal(current().layouts[0].text, layoutText);
+  assert.equal(current().tasks.find(({ id }) => id === 'task-existing')?.text, taskText);
+
+  apply({ ...action, change: { ...action.change, keepTasks: keepTasks() } }, 'confirmed');
+  const after = current();
+  assert.ok(![...layoutNodes(after.layouts[0].model.root)].some(({ id }) => id === metrics.id));
+  const changed = after.tasks.find(({ id }) => id === 'task-existing')!;
+  assert.deepEqual(changed.links, ['layout-removal#activity', target]);
+  assert.ok(changed.text.startsWith('\uFEFF') && changed.text.endsWith(requirements));
+  assert.equal(changed.text.replaceAll('\r\n', '').includes('\n'), false);
+  for (const fragment of ['# retain title comment', '# keep list comment', '# retained note', '# second note', '# unaffected link', 'extension: untouched'])
+    assert.ok(changed.text.includes(fragment), fragment);
+  assert.deepEqual(after.tasks.find(({ id }) => id === 'task-new-task-1')?.links, [target]);
+});
+
+test('screen relinking preserves flow comments and avoids changing external YAML aliases', () => {
+  const refs = new Set(['layout-demo#first', 'layout-demo#second']);
+  const text = '---\nlinks: &kept [layout-demo#first, doc-help, # inner note\n] # outer note\nother: untouched\n---\n\nOriginal prose.\n';
+  const updated = replaceFrontmatterLinks(text, refs, 'layout-demo');
+  assert.equal(updated.match(/&kept/g)?.length, 1);
+  for (const fragment of ['# inner note', '# outer note', 'other: untouched', 'Original prose.'])
+    assert.ok(updated.includes(fragment), fragment);
+  assert.throws(() => replaceFrontmatterLinks(text.replace('other: untouched', 'other: *kept'), refs, 'layout-demo'), /YAML aliases/);
+  assert.throws(() => replaceFrontmatterLinks(
+    '---\nlinks: [layout-demo#first, &ref layout-demo#second, doc-help]\nother: *ref\n---\n', refs, 'layout-demo'), /YAML aliases/);
 });
 
 test('the next task surfaces overlap with a live claim and ignores expired claims', () => {

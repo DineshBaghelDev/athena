@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { appendFrontmatterLinks, appendMarkdown, checkSchema, connectorPorts, diagramDiff, diagramNodeKinds, docId, documentLimit, documentMarkdown, editDiagramConnector, editDiagramNode, editFields, elementId, hashValue, makeMarkdown, nodeSides, readDiagram, readDocument, replaceDiagram, setDiagramModel, setDocumentMarkdown, setNodePositions, stages, type Diagram, type Source, type Task, type TaskStage, type Workspace } from './workspace.ts';
+import { appendFrontmatterLinks, appendMarkdown, checkSchema, connectorPorts, diagramDiff, diagramNodeKinds, docId, documentLimit, documentMarkdown, editDiagramConnector, editDiagramNode, editFields, elementId, hashValue, makeMarkdown, nodeSides, readDiagram, readDocument, replaceDiagram, replaceFrontmatterLinks, setDiagramModel, setDocumentMarkdown, setNodePositions, stages, type Diagram, type Source, type Task, type TaskStage, type Workspace } from './workspace.ts';
 import { applyLayoutModel, editLayoutBlock, layoutCanContain, layoutDiff, layoutEdit, layoutMarkdown, layoutNodes, layoutTemplates, makeLayout, readLayout,
-  replaceLayoutBlock, screenPlan, type LayoutDocument, type ScreenPlanTask } from './layout.ts';
+  replaceLayoutBlock, screenPlan, type LayoutDocument, type LayoutNode, type ScreenPlanTask } from './layout.ts';
 
 export const actorName = z.string().trim().min(1).max(80).regex(/^[^\p{C}]+$/u);
 const titleText = z.string().trim().min(1).max(150);
@@ -77,6 +77,16 @@ function create(path: string, text: string): Edit {
 
 function requireHash(doc: Source, base: string) {
   requireThat(doc.hash === base, 'stale_base', 'This file changed on disk. Review the latest version before trying again.');
+}
+
+function layoutRemoval(workspace: Workspace, layout: LayoutDocument, node: LayoutNode) {
+  const refs = new Set([...layoutNodes(node)].map(({ id }) => layout.id + '#' + id));
+  const tasks = workspace.tasks.filter((task) => task.links.some((link) => refs.has(link)));
+  return { refs, tasks };
+}
+
+export function layoutRemovalTasks(workspace: Workspace, layout: LayoutDocument, node: LayoutNode) {
+  return layoutRemoval(workspace, layout, node).tasks;
 }
 
 const priority = { urgent: 0, high: 1, medium: 2, low: 3 };
@@ -342,14 +352,25 @@ export function planAction(workspace: Workspace, input: unknown, actor: Actor, n
       if (change.operation === 'relocate') requireThat(![...layoutNodes(target)].some(({ id }) => id === parent.id),
         'validation_failed', 'A section cannot move into itself or one of its descendants.');
     }
+    const taskEdits: Edit[] = [];
     if (change.operation === 'remove') {
-      const refs = new Set([...layoutNodes(target)].map(({ id }) => layout.id + '#' + id));
-      requireThat(!linkedTasks.some((task) => task.links.some((link) => refs.has(link))), 'validation_failed', 'This block or one of its children is linked to a task.');
+      const { refs, tasks } = layoutRemoval(workspace, layout, target);
+      if (!change.keepTasks) requireThat(!tasks.length, 'validation_failed', 'This block or one of its children is linked to a task.');
+      else {
+        const confirmed = new Map(change.keepTasks.map(({ task, base }) => [task, base]));
+        requireThat(confirmed.size === change.keepTasks.length && confirmed.size === tasks.length &&
+          tasks.every(({ id }) => confirmed.has(id)), 'stale_base', 'The linked tasks changed. Review them before removing this block.');
+        for (const task of tasks) {
+          requireHash(task, confirmed.get(task.id)!);
+          try { taskEdits.push(set(task, replaceFrontmatterLinks(task.text, refs, layout.id))); }
+          catch (error) { throw new WorkspaceError('validation_failed', error instanceof Error ? error.message : 'This task link could not be updated safely.'); }
+        }
+      }
     }
     if (change.operation === 'update' && change.fields.navigate) requireThat(workspace.layouts.some(({ id }) => id === change.fields.navigate), 'not_found', 'The destination screen could not be found.');
     const id = change.operation === 'add' ? 'block-' + nonce : target.id;
     const text = editLayoutBlock(layout.text, layout.model, change, id);
-    return { id, edits: text === layout.text ? [] : [set(layout, text)] };
+    return { id, edits: text === layout.text ? [] : [set(layout, text), ...taskEdits] };
   }
 
   if (action.type === 'move-node' || action.type === 'restore-diagram') {

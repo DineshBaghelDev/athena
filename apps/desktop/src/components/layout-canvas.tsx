@@ -8,9 +8,10 @@ import {
   PanelsTopLeft, RectangleEllipsis, Square, SquareCheck, Table2, TextCursorInput, Type,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { layoutCanContain, layoutNodes, type LayoutBlockInput, type LayoutDocument, type LayoutKind, type LayoutNode, type LayoutViewport } from '../../../../packages/core/src/layout.ts';
 import { WireBlockFace, WireNavigationChrome } from './wire-block-face';
-import { wireGridTracks, wireResizeWidthLimit, wireRowSizing, wireWidth, type WireDimensions, type WireResizeDraft } from './wire-sizing';
+import { sidebarMinWidth, wireGridTracks, wireResizeWidthLimit, wireRowSizing, wireWidth, type WireDimensions, type WireResizeDraft } from './wire-sizing';
 
 export const blockKinds = {
   container: { label: 'Section', icon: Square }, navbar: { label: 'Navigation', icon: LayoutPanelTop },
@@ -152,10 +153,16 @@ export function LayoutDragContext({ children, base, disabled, onPlace }: {
 }
 
 export function BlockPalette({ disabled, onAdd }: { disabled: boolean; onAdd: (block: LayoutBlockInput) => void }) {
+  const [category, setCategory] = useState<string>(paletteGroups[0][0]);
   return <aside className="layout-palette" aria-label="Block palette">
-    <header><h2>Blocks</h2><p>Drag onto the canvas or click to add.</p></header>
+    <header><h2>Blocks</h2><p>Drag onto the canvas or click to add.</p>
+      <ToggleGroup type="single" size="sm" variant="outline" className="layout-palette-tabs" aria-label="Block category"
+        value={category} onValueChange={(value) => { if (value) setCategory(value); }}>
+        {paletteGroups.map(([label]) => <ToggleGroupItem key={label} value={label}>{label}</ToggleGroupItem>)}
+      </ToggleGroup>
+    </header>
     <div className="layout-palette-groups">{paletteGroups.map(([label, kinds]) =>
-      <section className="layout-palette-group" key={label}>
+      <section className="layout-palette-group" data-active={category === label} key={label}>
         <h3>{label}</h3><div>{kinds.map((kind) => <PaletteBlock key={kind} kind={kind} disabled={disabled} onAdd={onAdd} />)}</div>
       </section>)}</div>
   </aside>;
@@ -215,9 +222,11 @@ function WireNode({ node, base, depth, parent, parentDirection, next, device, st
   const current = sizing?.id === node.id ? sizing : undefined;
   const grow = current?.width === undefined ? settings.grow : 0;
   const height = current?.height ?? settings.height;
-  const style: CSSProperties = { width, height, flexGrow: grow, gap, padding: settings.padding,
+  const style: CSSProperties = { width, height, flexGrow: grow, gap,
+    ...(settings.padding !== undefined ? { paddingBlock: settings.padding, paddingInline: `min(${settings.padding}px, 25%)` } : {}),
     ...(grid ? { display: 'grid', gridTemplateColumns: grid.template } :
       direction === 'row' || direction === 'column' ? { display: 'flex', flexDirection: direction } : {}),
+    ...(direction === 'row' && visible.some((child) => child.type === 'sidebar') ? { flexWrap: 'wrap' } : {}),
     ...(parent && parentDirection === 'row' ? wireRowSizing(node, parent, width, grow) : {}) };
   const label = nodeTitle(node);
   const blockFace = <WireBlockFace {...{ node, label, state }} interactive={!!interactive}
@@ -235,7 +244,7 @@ function WireNode({ node, base, depth, parent, parentDirection, next, device, st
     {Array.from({ length: node.repeat.count }, (_, index) => <div key={index}>{blockFace}</div>)}
   </div>;
   const frame = { className: parent ? 'wire-block' : 'wire-root', style, 'data-type': node.type, 'data-block': node.id,
-    'data-container': container, 'data-sized-height': height !== undefined && height !== 'auto', 'data-grid-widths': grid?.widths.join(',') };
+    'data-container': container, 'data-sized-height': height !== undefined && height !== 'auto', 'data-grid-minimums': grid?.minimums.join(',') };
   if (edit) return <EditableNode {...{ node, base, depth, parent, parentDirection, next, edit, frame, label, setSizing }}
     current={current} empty={!visible.length}>{face}</EditableNode>;
   return <div {...frame}>{face}</div>;
@@ -297,12 +306,12 @@ function EditableNode({ node, base, depth, parent, parentDirection, next, edit, 
   }
 
   function measurements(event: PointerEvent<HTMLButtonElement>, g: ResizeGesture): WireDimensions {
-    function dimension(initial: number, delta: number, limit: number) {
+    function dimension(initial: number, delta: number, limit: number, minimum = 16) {
       if (Math.abs(delta) < 2) return;
-      const value = Math.round(Math.min(limit, Math.max(Math.min(16, initial), initial + delta)));
+      const value = Math.round(Math.min(limit, Math.max(Math.min(minimum, initial), initial + delta)));
       if (value !== Math.round(initial)) return value;
     }
-    const width = dimension(g.width, (event.clientX - g.x) * g.handle.x, g.limit);
+    const width = dimension(g.width, (event.clientX - g.x) * g.handle.x, g.limit, node.type === 'sidebar' ? sidebarMinWidth : 16);
     return { width: width === undefined ? undefined : Math.min(10_000, Math.round(width * g.widthScale)),
       height: dimension(g.height, (event.clientY - g.y) * g.handle.y, 10_000) };
   }

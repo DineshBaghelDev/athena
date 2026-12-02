@@ -25,7 +25,7 @@ export function WireNavigationChrome({ kind, label, empty }: { kind: 'sidebar' |
   return <div className="wire-nav-chrome" data-wire-chrome data-kind={kind}>
     <div className="wire-nav-brand"><Layers3 aria-hidden="true" /><strong>{label}</strong></div>
     {empty && (kind === 'sidebar' ? <ul className="wire-sidebar-items" aria-hidden="true">
-      {sidebarItems.map(({ label, icon: Icon }, index) => <li key={label} data-active={index === 0}><Icon />{label}</li>)}
+      {sidebarItems.map(({ label, icon: Icon }, index) => <li key={label} data-active={index === 0}><Icon /><span>{label}</span></li>)}
     </ul> : <div className="wire-navbar-items" aria-hidden="true">
       {navbarItems.map((item) => <span key={item}>{item}</span>)}
     </div>)}

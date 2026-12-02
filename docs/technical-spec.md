@@ -167,9 +167,11 @@ root:
 
 The current local editor writes `label`, `placeholder`, `note`, `navigate`, `direction`, `columns`, `gap`, `padding`, `width`, `height`, `repeat`, and `states`. Edge and corner handles write pixel dimensions and stop positive `grow` for width edits in the targeted projection. Mobile and tablet sizing writes only the chosen viewport's overrides. Empty viewport dimensions inherit base dimensions. The remaining sizing, alignment, and export features are part of the wider 1.0 design. A screen links its brief with a `doc` ID in frontmatter `links`.
 
-Grids use the configured column count as a maximum and create tracks for visible children. Pixel widths can adjust the associated grid tracks. When preferred widths exceed the frame, tracks share available space and the resize indicator displays the rendered dimensions. Resizing participates in normal stack, row, and grid flow. Explicit Preview supports local form interaction and linked screen navigation at the selected viewport.
+Grids use the configured column count as a maximum and create tracks for visible children. Pixel widths can adjust the associated grid tracks. Sidebar tracks reserve a readable width when space allows, and navigation labels stay on one line. When preferred widths exceed the frame, tracks share available space and the resize indicator displays the rendered dimensions. Resizing participates in normal stack, row, and grid flow. Explicit Preview supports local form interaction and linked screen navigation at the selected viewport.
 
 Canvas drops save a single hash-guarded edit. Sections, sidebars, and navigation bars can receive children. A drop identifies the parent and optionally a child to insert before. With no anchor, the block goes at the end of the parent. Moving a block carries its ID, children, and YAML metadata. The screen frame stays in place, and a block cannot move into its own subtree.
+
+Removing a block with linked tasks requires confirmation of the affected task IDs and hashes. The write changes block links in those tasks to the screen ID and removes the subtree in the same transaction.
 
 ### 4.3 Data model (`athena-model`, P1) and sequence (`athena-sequence`, P1)
 ```yaml

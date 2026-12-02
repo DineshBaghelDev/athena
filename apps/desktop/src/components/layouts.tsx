@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, CirclePlus, Clipboard, CornerLeftUp, Eye, Files, Link2, Monitor, PanelsTopLeft, Pencil, Plus, Smartphone, Tablet, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, CirclePlus, Clipboard, CornerLeftUp, Eye, Files, Link2, Monitor, PanelRight, PanelsTopLeft, Pencil, Plus, Smartphone, Tablet, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -8,10 +8,10 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { BlockPalette, LayoutDragContext, Wireframe, blockKinds, layoutGripId, nodeTitle, type LayoutDragItem, type Placement } from './layout-canvas';
-import type { WireDimensions } from './wire-sizing';
+import { sidebarMinWidth, type WireDimensions } from './wire-sizing';
 import { layoutCanContain, layoutDiff, layoutDirections, layoutKinds, layoutNodes, layoutTemplates, layoutViewports, type LayoutBlockInput, type LayoutDocument, type LayoutFields, type LayoutKind, type LayoutNode, type LayoutViewport } from '../../../../packages/core/src/layout.ts';
-import { stageLabels, type Document, type Proposal, type Workspace } from '../../../../packages/core/src/workspace.ts';
-import type { Action } from '../../../../packages/core/src/workflow.ts';
+import { stageLabels, type Document, type Proposal, type Task, type Workspace } from '../../../../packages/core/src/workspace.ts';
+import { layoutRemovalTasks, type Action } from '../../../../packages/core/src/workflow.ts';
 
 type Write = (action: Action) => Promise<string | null>;
 const templates = { blank: 'Blank', dashboard: 'Dashboard', form: 'Form', 'list-detail': 'List and detail' } as const;
@@ -108,8 +108,10 @@ function BlockDetails({ node, layout, workspace, device, save, saving, autofocus
     event.preventDefault();
     if (!edited.length || stale || saving) return;
     const { label, note, navigate, direction, columns, gap, padding, width, height, placeholder, states, repeat, repeatMode } = values;
+    const preferredWidth = layoutSize(width.trim());
     const formFields: LayoutFields = { label, note, navigate, placeholder, states, repeat: { count: repeat, mode: repeatMode },
-      width: layoutSize(width.trim()), height: layoutSize(height.trim()),
+      width: node.type === 'sidebar' && typeof preferredWidth === 'number' ? Math.max(sidebarMinWidth, preferredWidth) : preferredWidth,
+      height: layoutSize(height.trim()),
       direction: direction as LayoutFields['direction'], columns, gap: gap ? Number(gap) : undefined, padding: padding ? Number(padding) : undefined };
     const baseEdits = edited.filter((key): key is Exclude<keyof BlockForm, 'repeatMode'> =>
       key !== 'repeatMode' && (!viewport || (key !== 'width' && key !== 'height')));
@@ -139,6 +141,7 @@ function BlockDetails({ node, layout, workspace, device, save, saving, autofocus
         <Input value={values[axis]} placeholder={viewport ? 'Inherit' : 'Auto'} pattern="auto|[0-9]+(?:\.[0-9]+)?%?" onChange={(event) => update(axis, event.target.value)} />
       </label>)}
     </div>}
+    {node.type === 'sidebar' && <p className="layout-size-hint">Sidebar width starts at {sidebarMinWidth} px when space allows.</p>}
     {node.id !== layout.model.root.id && viewport && <p className="layout-size-hint">Sizes for {viewport}. An empty field inherits the base size.</p>}
     {!container && <label className="field-label">Repeat<Input type="number" min={1} max={30} value={values.repeat} onChange={(event) => update('repeat', Number(event.target.value))} /></label>}
     {!container && values.repeat > 1 && <Choice label="Repeat layout" value={values.repeatMode} options={[[ 'list', 'List' ], [ 'grid', 'Grid' ]]}
@@ -161,6 +164,10 @@ type LayoutSurfaceProps = {
   previewDevice?: LayoutViewport;
   blockDrafts: Record<string, LayoutBlockDraft>; onDraft: (keys: string[], draft?: LayoutBlockDraft) => void;
 };
+type Removal = {
+  node: LayoutNode; parent: string; base: string;
+  tasks: Pick<Task, 'id' | 'title' | 'hash'>[];
+};
 
 export function LayoutSurface({ workspace, layout, block, initialTab, previewDevice, onCreate, onDoc, onScreen, onTask, onConnect, save, saving, error, blockDrafts, onDraft }: LayoutSurfaceProps) {
   if (!layout) return <><header className="surface-bar"><div className="surface-title"><h1>Layouts</h1></div><Button size="sm" onClick={onCreate}><Plus />New layout</Button></header>
@@ -177,7 +184,8 @@ function LayoutEditor({ workspace, layout, block, initialTab, previewDevice, onC
   const [preview, setPreview] = useState(!!previewDevice);
   const [tab, setTab] = useState(initialTab);
   const [settings, setSettings] = useState(false);
-  const [remove, setRemove] = useState(false);
+  const [remove, setRemove] = useState<Removal | null>(null);
+  const [showDetails, setShowDetails] = useState(true);
   const [showOutline, setShowOutline] = useState(false);
   const [handoff, setHandoff] = useState(false);
   const [copied, setCopied] = useState('');
@@ -227,7 +235,23 @@ function LayoutEditor({ workspace, layout, block, initialTab, previewDevice, onC
       responsiveSize: viewport ? { ...fields, viewport } : undefined }, base);
   }
   async function plan() {
-    if (await save({ type: 'plan-layout', target: layout.id, base: layout.hash, node: active.id })) setTab('work');
+    if (await save({ type: 'plan-layout', target: layout.id, base: layout.hash, node: active.id })) openWorkPlan();
+  }
+  function openWorkPlan() { setTab('work'); setShowDetails(true); }
+  function confirmRemoval() {
+    if (!parent) return;
+    setRemove({ node: active, parent: parent.id, base: layout.hash,
+      tasks: layoutRemovalTasks(workspace, layout, active).map(({ id, title, hash }) => ({ id, title, hash })) });
+  }
+  async function removeBlock() {
+    if (!remove) return;
+    const saved = await change({ operation: 'remove', node: remove.node.id,
+      keepTasks: remove.tasks.map(({ id, hash }) => ({ task: id, base: hash })) }, remove.base);
+    if (saved) {
+      onDraft([...layoutNodes(remove.node)].flatMap(({ id }) => layoutViewports.map((viewport) => draftKey(id, viewport))));
+      selectBlock(remove.parent);
+      setRemove(null);
+    }
   }
   function outline(node: LayoutNode, depth = 0): ReactNode {
     return <div key={node.id}>
@@ -244,17 +268,20 @@ function LayoutEditor({ workspace, layout, block, initialTab, previewDevice, onC
     </header>
     <div className="layout-toolbar">
       {!preview && <><AddBlock add={(kind) => void add({ kind })} disabled={saving} />
-        <Button variant="ghost" size="icon-sm" aria-label="Outline" aria-pressed={showOutline} onClick={() => setShowOutline((open) => !open)}><Files /></Button></>}
+        <Button variant="ghost" size="icon-sm" aria-label="Outline" aria-pressed={showOutline} onClick={() => setShowOutline((open) => !open)}><Files /></Button>
+        <Button variant="ghost" size="icon-sm" aria-expanded={showDetails} aria-controls="layout-details"
+          aria-label={showDetails ? 'Hide layout details' : 'Show layout details'} title={showDetails ? 'Hide layout details' : 'Show layout details'}
+          onClick={() => setShowDetails((open) => !open)}><PanelRight /></Button></>}
       <ToggleGroup type="single" size="sm" variant="outline" value={device} aria-label="Preview device" onValueChange={(value) => { if (value) setDevice(value as LayoutViewport); }}>
         {Object.entries(devices).map(([key, Icon]) => <ToggleGroupItem key={key} value={key} aria-label={key + ' viewport'} title={key}><Icon /></ToggleGroupItem>)}
       </ToggleGroup>
       <Button variant="ghost" size="sm" aria-pressed={preview} onClick={() => { setPreview(!preview); setShowOutline(false); }}><Eye />{preview ? 'Edit' : 'Preview'}</Button>
       {!preview && <Button size="sm" className="layout-plan" variant={tasks.length ? 'outline' : 'default'} disabled={saving || (!unplanned.length && !tasks.length)}
-        onClick={() => { if (unplanned.length) void plan(); else setTab('work'); }}>{unplanned.length ? 'Plan tasks' : 'Work plan'}</Button>}
+        onClick={() => { if (unplanned.length) void plan(); else openWorkPlan(); }}>{unplanned.length ? 'Plan tasks' : 'Work plan'}</Button>}
       {!preview && <Button variant="ghost" size="sm" onClick={() => { setCopied(''); setHandoff(true); }}>Plan with an agent</Button>}
     </div>
     <LayoutDragContext base={layout.hash} disabled={saving || preview} onPlace={(...args) => void place(...args)}>
-    <div className="layout-workspace" data-preview={preview} data-editing={!preview}>
+    <div className="layout-workspace" data-preview={preview} data-editing={!preview} data-details={showDetails}>
       {!preview && <BlockPalette disabled={saving} onAdd={(block) => void add(block)} />}
       <div className="layout-stage">
         {showOutline && <div className="layout-outline" aria-label="Screen structure">{outline(root)}</div>}
@@ -264,7 +291,7 @@ function LayoutEditor({ workspace, layout, block, initialTab, previewDevice, onC
           screenIds={preview ? new Set(workspace.layouts.map(({ id }) => id)) : undefined}
           edit={preview ? undefined : { selected: active.id, select: selectBlock, disabled: saving, resize }} />
       </div>
-      {!preview && <aside className="layout-inspector" aria-label="Layout details">
+      {!preview && showDetails && <aside id="layout-details" className="layout-inspector" aria-label="Layout details">
         <div className="layout-inspector-tabs" role="group" aria-label="Layout sidebar">
           <Button size="sm" variant="ghost" aria-pressed={tab === 'block'} onClick={() => setTab('block')}>Block</Button>
           <Button size="sm" variant="ghost" aria-pressed={tab === 'work'} onClick={() => setTab('work')}>Work plan{tasks.length ? ` · ${tasks.length}` : ''}</Button>
@@ -277,7 +304,7 @@ function LayoutEditor({ workspace, layout, block, initialTab, previewDevice, onC
             {active !== root && <div className="toolbar-actions">
               <Button variant="ghost" size="icon-xs" aria-label="Move block up" disabled={saving || position <= 0} onClick={() => void change({ operation: 'move', node: active.id, by: -1 })}><ArrowUp /></Button>
               <Button variant="ghost" size="icon-xs" aria-label="Move block down" disabled={saving || position === siblings.length - 1} onClick={() => void change({ operation: 'move', node: active.id, by: 1 })}><ArrowDown /></Button>
-              <Button variant="ghost" size="icon-xs" aria-label="Remove block" disabled={saving} onClick={() => setRemove(true)}><Trash2 /></Button>
+              <Button variant="ghost" size="icon-xs" aria-label="Remove block" disabled={saving} onClick={confirmRemoval}><Trash2 /></Button>
             </div>}
           </div>
           <BlockDetails key={active.id} node={active} layout={layout} workspace={workspace} device={device} save={save} saving={saving} autofocus={focusBlock === active.id}
@@ -307,11 +334,20 @@ function LayoutEditor({ workspace, layout, block, initialTab, previewDevice, onC
       <DialogFooter><span role="status">{copied}</span><Button variant="outline" onClick={() => { setHandoff(false); onConnect(); }}>Connect an agent</Button>
         <Button onClick={async () => { try { await navigator.clipboard.writeText(planningPrompt); setCopied('Copied'); } catch { setCopied('Select the brief to copy it.'); } }}><Clipboard />Copy brief</Button></DialogFooter>
     </DialogContent></Dialog>
-    <Dialog open={remove} onOpenChange={setRemove}><DialogContent>
-      <DialogHeader><DialogTitle>Remove {nodeTitle(active)}?</DialogTitle><DialogDescription>This also removes any blocks inside it.</DialogDescription></DialogHeader>
-      <DialogFooter><Button variant="outline" onClick={() => setRemove(false)}>Cancel</Button><Button variant="destructive" disabled={saving}
-        onClick={async () => { if (await change({ operation: 'remove', node: active.id })) { onDraft([...layoutNodes(active)].flatMap(({ id }) => layoutViewports.map((viewport) => draftKey(id, viewport)))); select(parent?.id ?? root.id); setRemove(false); } }}>Remove block</Button></DialogFooter>
-    </DialogContent></Dialog>
+    {remove && <Dialog open onOpenChange={(open) => { if (!open && !saving) setRemove(null); }}><DialogContent>
+      <DialogHeader><DialogTitle>Remove {nodeTitle(remove.node)}?</DialogTitle><DialogDescription>
+        {remove.node.children?.length ? 'This also removes the blocks inside it. ' : ''}
+        {remove.tasks.length ? 'The tasks below will stay in the work plan and link to this screen.' : 'This removes the block from the screen.'}
+      </DialogDescription></DialogHeader>
+      {!!remove.tasks.length && <ul className="layout-removal-tasks" aria-label="Tasks linked to this block">
+        {remove.tasks.map(({ id, title }) => <li key={id}>{title}</li>)}
+      </ul>}
+      {error && <p className="workspace-error" role="alert">{error}</p>}
+      <DialogFooter><Button variant="outline" disabled={saving} onClick={() => setRemove(null)}>Cancel</Button>
+        <Button variant="destructive" disabled={saving} onClick={() => void removeBlock()}>
+          {remove.tasks.length ? 'Remove block and keep tasks' : 'Remove block'}
+        </Button></DialogFooter>
+    </DialogContent></Dialog>}
   </>;
 }
 

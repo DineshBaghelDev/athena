@@ -115,3 +115,11 @@ The test used a separate writable workspace. The default Northstar project was l
 | Palette and preview | Sidebar nesting and desktop-to-phone stacking passed independent browser checks. The renderer provides distinct list, table, card, and image faces. Preview supported select changes, input typing, checkbox toggling, repeated control state, disabled states, and linked-screen navigation. |
 | Compatibility | An independent test opened older layout YAML with an existing navbar child, an empty sidebar, unsupported block types, unavailable links, and a mobile visibility override. Inserting a sidebar child preserved the unknown YAML field and comment. The existing project reopened in the production preview with the same saved workspace revision. |
 | Build and tests | `pnpm build` and all 24 tests passed. Core coverage includes navigation block containment, cycle rejection, and viewport size edits preserving other responsive fields. |
+
+## 2026-12-02 — Compact layout and linked removal
+
+| Check | Result |
+| --- | --- |
+| Screenshot replay | Independent Chromium QA on an isolated copy measured the original 16 px sidebar overlapping the next card. After the fix the boxes occupied x=230–374 and x=374–602 at 870 × 670, the sidebar title stayed on one line, and both could be resized without overlap. Phone preview stacked them, and the 40 px nested grid test also kept its boxes separate. |
+| Compact editing | Independent Chromium QA switched palette categories at the narrow viewport and verified that merely opening or previewing the layout preserved the Markdown bytes. |
+| Linked removal | Independent Chromium QA confirmed removing a linked sidebar preserved the task ID, title, status, body, and acceptance criteria, with the task link reattached to the screen. Core tests verified stale confirmations and preservation of YAML comments and external aliases. |
