@@ -12,6 +12,7 @@ build/
 out/
 .vite/
 *.tsbuildinfo
+.athena-workspaces/
 
 # Rust / Tauri
 target/

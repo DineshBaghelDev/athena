@@ -2,6 +2,8 @@
 
 Status: draft v0.2 (pre-implementation, full 1.0 scope). This document defines the on-disk contract, the protocols and the agent APIs. The product behaviour it implements is in [PRD.md](PRD.md), and the code structure is in [architecture.md](architecture.md). Schema version: **1**.
 
+The [live workspace](../README.md#open-athena) implements the proposal, claim, and verification loop with the shared Node filesystem adapter. A new workspace starts with an empty diagram. Board drops persist sparse task order with the same readiness and verification checks as the task controls. Human canvas edits update the managed diagram block. A connector dropped on open canvas saves the new node's type, label, pinned position, and edge in a single write. Dropping on an existing box saves only an edge. An explicitly drawn edge records its preferred sides in `athenaPorts: {from, to}` without recalculating automatic box ranks. Direct drops reject self-connections and duplicate edges in the same direction. Connected nodes retain a relative placement hint in `meta`. Automatic positions avoid reserved and pinned nodes. The browser keeps up to 20 edits per diagram in session memory. Undo and redo compare the current hash and replace only the managed block. Agent changes appear in the workspace when review is needed. Whole-diagram review supports one existing target at a time and refuses an outdated proposal. The native adapter, per-element merge, and full production interface remain listed below.
+
 Normative words: **must**, **should** and **may**.
 
 ---
@@ -163,6 +165,16 @@ root:
 - **Component types:** the PRD §8.1 list. Unknown types render as a labelled box with a warning, never as an error.
 - **Mapping to CSS:** `direction: row|column` → flex. `grid` → CSS grid with `columns`. `gap`/`padding` → px. `grow`/`shrink` → flex. This mapping is shared by the renderer and the HTML/CSS export.
 
+The current local editor writes `label`, `placeholder`, `note`, `navigate`, `direction`, `columns`, `gap`, `padding`, `width`, `height`, `repeat`, and `states`. Edge and corner handles write pixel dimensions and stop positive `grow` for width edits in the targeted projection. Mobile and tablet sizing writes only the chosen viewport's overrides. Empty viewport dimensions inherit base dimensions. The remaining sizing, alignment, and export features are part of the wider 1.0 design. A screen links its brief with a `doc` ID in frontmatter `links`.
+
+Grids use the configured column count as a maximum and create tracks for visible children. Pixel widths can adjust the associated grid tracks. Sidebar tracks reserve a readable width when space allows, and navigation labels stay on one line. When preferred widths exceed the frame, tracks share available space and the resize indicator displays the rendered dimensions. Resizing participates in normal stack, row, and grid flow. Explicit Preview supports local form interaction and linked screen navigation at the selected viewport.
+
+Canvas drops save a single hash-guarded edit. Sections, sidebars, and navigation bars can receive children. A drop identifies the parent and optionally a child to insert before. With no anchor, the block goes at the end of the parent. Moving a block carries its ID, children, and YAML metadata. The screen frame stays in place, and a block cannot move into its own subtree.
+
+Directional insertion places a chosen component before or after the anchor on the requested axis. When existing siblings need their current arrangement, the anchor and new component become siblings in a local row or stack. Properties preview as they are edited and save after a brief pause against the latest compatible layout hash.
+
+Removing a block with linked tasks requires confirmation of the affected task IDs and hashes. The write changes block links in those tasks to the screen ID and removes the subtree in the same transaction.
+
 ### 4.3 Data model (`athena-model`, P1) and sequence (`athena-sequence`, P1)
 ```yaml
 # athena-model
@@ -237,6 +249,8 @@ Folder `proposals/<prop-id>/`:
 - `base/<same path>`: a copy of the target **as the proposer read it**, used for 3-way merge. `create_proposal` writes it automatically. Hand-made proposals without it fall back to a 2-way diff against current content.
 - Each `targets[]` entry is `{file, id, base: "sha256:<hex>" | null, delete?: true}`.
 - Status values: `open` → `accepted | partial | rejected | superseded`. Files in a closed proposal are never re-applied.
+
+In the local app, one proposal targets one existing diagram or layout. A layout proposal can add `plan` to the manifest. Its tasks have `key`, `title`, `acceptance[]`, and optional `requirements`, `blocks[]`, `after[]`, and `paths[]`. `blocks` refer to block IDs in the proposed layout and `after` refers to other tasks in the plan by `key`. Approval checks the current layout and proposed file hashes together, applies the layout, and creates the planned work as Draft. The user queues the drafts separately. Tasks with unverified dependencies are ineligible for claims.
 
 ### 4.7 Review threads (`reviews/<target-id>.md`)
 ```markdown
@@ -377,6 +391,8 @@ Candidates whose `scope.paths` overlap an active claim's scope come back with `s
   6. Repository paths: list only, never file contents.
 - Anything cut is listed in an `Excluded` section with its refs, so the agent can fetch it on demand.
 
+The local app includes requirements, acceptance criteria, verification instructions, path scope, dependency status and latest run, and linked layout, diagram, and brief excerpts. It applies the configured estimate to excerpts and lists omitted refs. It keeps task instructions and reports when those alone exceed the estimate. The sources in items 4–5 require the planned review and question records.
+
 ## 9. Agent interfaces
 
 ### 9.1 MCP server
@@ -390,7 +406,7 @@ Candidates whose `scope.paths` overlap an active claim's scope come back with `s
 | `read_element` | `{ref}` | `{ref, kind, data, excerpt, docHash}` |
 | `search_context` | `{query, types?, limit?}` | ranked hits with refs and snippets |
 | `resolve_reference` | `{ref}` | `{ok, path, kind, fragile?}` |
-| `get_context_pack` | `{task, budget?}` | Markdown pack plus `excluded[]` |
+| `get_context_pack` | `{task, budget?}` | `{markdown}` with an `Excluded` section when applicable |
 | `list_tasks` | `{status?, assignee?, milestone?}` | task summaries |
 | `next_task` | `{}` | task summary plus warnings, or `null` |
 | `claim_task` / `release_task` | `{task, base}` | updated task plus hash |
@@ -400,7 +416,7 @@ Candidates whose `scope.paths` overlap an active claim's scope come back with `s
 | `update_diagram` / `update_layout` | `{id, base, model}` | hash, or `proposal_required` |
 | `render_preview` | `{id, format: svg\|png}` | image (P1 for png) |
 | `create_proposal` | `{title, summary, rationale?, changes: [{id?, path?, text \| model}]}` | proposal id |
-| `create_plan` | `{goal, tasks: [...], diagrams?: [...], layouts?: [...]}` | proposal id |
+| `create_plan` | `{target, base, title, summary, model, tasks}` with task fields from §4.6 | proposal id |
 | `list_threads` / `reply_thread` | `{target?, status?}` / `{thread, text}` | threads / ok |
 | `ask` / `get_answer` / `wait_for_answer` | `{question, options?, blocking?, refs?}` / `{id}` / `{id, timeoutSec ≤ 600}` | id / answer or `pending` |
 | `record_run` | `{task, outcome, summary, verify?, files_changed?, branch?, started?}` | run id |
