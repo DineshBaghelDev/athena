@@ -162,12 +162,16 @@ test('directional insertion reorients a single-child container only where needed
   assert.equal(layoutArrangement(root(), 'desktop'), 'column');
 
   edit({ operation: 'update', node: 'root', fields: { align: 'center', justify: 'space-between' } }, 'align-root');
-  edit({ operation: 'update', node: card, fields: { alignSelf: 'end' } }, 'align-card');
+  edit({ operation: 'update', node: card, fields: { alignSelf: 'end', alignY: 'center' } }, 'align-card');
   assert.equal(root().align, 'center');
   assert.equal(root().justify, 'space-between');
   assert.equal(root().children?.[1]?.alignSelf, 'end');
+  assert.equal(root().children?.[1]?.alignY, 'center');
   assert.throws(() => edit({ operation: 'update', node: card, fields: { alignSelf: 'baseline' } }, 'invalid-alignment'));
   edit({ operation: 'update', node: 'root', fields: {}, clear: ['align', 'justify'] }, 'clear-root');
+  edit({ operation: 'update', node: card, fields: {}, clear: ['alignY'] }, 'clear-vertical');
+  assert.equal(root().children?.[1]?.alignY, undefined);
+  assert.equal(root().children?.[1]?.alignSelf, 'end');
   edit({ operation: 'update', node: card, fields: {}, clear: ['alignSelf'] }, 'clear-card');
   assert.equal(root().align, undefined);
   assert.equal(root().justify, undefined);

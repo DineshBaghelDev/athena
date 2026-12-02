@@ -9,7 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { BlockPalette, LayoutDragContext, Wireframe, blockKinds, layoutGripId, nodeTitle, type LayoutDragItem, type Placement } from './layout-canvas';
 import { sidebarMinWidth, type WireDimensions } from './wire-sizing';
-import { layoutAlignments, layoutArrangement, layoutCanContain, layoutDiff, layoutDirections, layoutFields, layoutJustifications, layoutKinds,
+import { layoutAlignments, layoutArrangement, layoutCanContain, layoutDiff, layoutDirections, layoutFields, layoutJustifications, layoutKinds, layoutVerticalPositions,
   layoutNodes, layoutTemplates, layoutViewports, type LayoutBlockInput, type LayoutDocument, type LayoutEdit, type LayoutFields, type LayoutKind,
   type LayoutNode, type LayoutSide, type LayoutViewport } from '../../../../packages/core/src/layout.ts';
 import { stageLabels, type Document, type Proposal, type Task, type Workspace } from '../../../../packages/core/src/workspace.ts';
@@ -72,7 +72,7 @@ function AddBlock({ add, disabled }: { add: (type: LayoutKind) => void; disabled
 
 type BlockForm = { label: string; note: string; navigate: string; direction: string; columns: number; gap: string; padding: string;
   width: string; height: string; placeholder: string; states: string[]; repeat: number; repeatMode: 'list' | 'grid';
-  align: string; justify: string; alignSelf: string };
+  align: string; justify: string; alignSelf: string; alignY: string };
 export type LayoutBlockDraft = { initial: BlockForm; values: BlockForm };
 
 function sizeViewport(node: LayoutNode, device: LayoutViewport): LayoutViewport | undefined {
@@ -86,7 +86,7 @@ function blockForm(node: LayoutNode, viewport?: LayoutViewport): BlockForm {
     direction: node.direction ?? (node.type === 'navbar' ? 'row' : 'column'), columns: node.columns ?? 3, gap: String(node.gap ?? ''), padding: String(node.padding ?? ''),
     width: String(sizing?.width ?? ''), height: String(sizing?.height ?? ''), placeholder: node.placeholder ?? '',
     states: node.states ?? [], repeat: node.repeat?.count ?? 1, repeatMode: node.repeat?.mode ?? 'list',
-    align: node.align ?? '', justify: node.justify ?? '', alignSelf: node.alignSelf ?? '' };
+    align: node.align ?? '', justify: node.justify ?? '', alignSelf: node.alignSelf ?? '', alignY: node.alignY ?? '' };
 }
 
 const layoutSize = (raw: string) => /^\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : raw || undefined;
@@ -99,21 +99,23 @@ type BlockPatch = Pick<Extract<LayoutEdit, { operation: 'update' }>, 'fields' | 
 const alignmentNames = { start: 'Start', center: 'Center', end: 'End', stretch: 'Stretch', 'space-between': 'Space between' };
 const alignOptions: ReadonlyArray<readonly [string, string]> = [['', 'Default'], ...layoutAlignments.map((key) => [key, alignmentNames[key]] as const)];
 const justifyOptions: ReadonlyArray<readonly [string, string]> = [['', 'Default'], ...layoutJustifications.map((key) => [key, alignmentNames[key]] as const)];
+const verticalNames = { start: 'Top', center: 'Center', end: 'Bottom' };
+const verticalOptions: ReadonlyArray<readonly [string, string]> = [['', 'Default'], ...layoutVerticalPositions.map((key) => [key, verticalNames[key]] as const)];
 
 function blockPatch(node: LayoutNode, viewport: LayoutViewport | undefined, values: BlockForm, edited: (keyof BlockForm)[]): BlockPatch {
-  const { label, note, navigate, direction, columns, gap, padding, width, height, placeholder, states, repeat, repeatMode, align, justify, alignSelf } = values;
+  const { label, note, navigate, direction, columns, gap, padding, width, height, placeholder, states, repeat, repeatMode, align, justify, alignSelf, alignY } = values;
   const preferredWidth = layoutSize(width.trim());
   const formFields: LayoutFields = { label, note, navigate, placeholder, states, repeat: { count: repeat, mode: repeatMode },
     width: node.type === 'sidebar' && typeof preferredWidth === 'number' ? Math.max(sidebarMinWidth, preferredWidth) : preferredWidth,
     height: layoutSize(height.trim()), direction: direction as LayoutFields['direction'], columns,
     gap: gap ? Number(gap) : undefined, padding: padding ? Number(padding) : undefined,
     align: (align || undefined) as LayoutFields['align'], justify: (justify || undefined) as LayoutFields['justify'],
-    alignSelf: (alignSelf || undefined) as LayoutFields['alignSelf'] };
+    alignSelf: (alignSelf || undefined) as LayoutFields['alignSelf'], alignY: (alignY || undefined) as LayoutFields['alignY'] };
   const baseEdits = edited.filter((key): key is Exclude<keyof BlockForm, 'repeatMode'> =>
     key !== 'repeatMode' && (!viewport || (key !== 'width' && key !== 'height')));
   if (edited.includes('repeatMode') && !baseEdits.includes('repeat')) baseEdits.push('repeat');
   const fields: LayoutFields = Object.fromEntries(baseEdits.map((key) => [key, formFields[key]]));
-  const clear = (['width', 'height', 'gap', 'padding', 'align', 'justify', 'alignSelf'] as const)
+  const clear = (['width', 'height', 'gap', 'padding', 'align', 'justify', 'alignSelf', 'alignY'] as const)
     .filter((key) => baseEdits.includes(key) && formFields[key] === undefined);
   const responsiveSize = viewport ? { viewport,
     ...(edited.includes('width') ? { width: formFields.width ?? null } : {}),
@@ -226,14 +228,20 @@ function BlockDetails({ node, parent, layout, workspace, device, saving, autofoc
     onDraft(editedFields(current, next).length || saving ? { initial: current, values: next } : undefined);
   }
   const container = layoutCanContain(node);
+  const parentArrangement = parent && layoutArrangement(parent, device);
   const valid = !draft || validBlockPatch(blockPatch(node, viewport, values, edited));
   return <div className="layout-form block-properties">
     {stale && <div className="workspace-error" role="status"><p>This screen changed since these fields loaded. Reload the latest values to continue editing.</p>
       <Button type="button" size="sm" variant="outline" onClick={() => onDraft()}>Reload latest values</Button></div>}
     <fieldset disabled={stale} className="layout-block-fields">
     <label className="field-label">Label<Input autoFocus={autofocus} maxLength={150} value={values.label} onChange={(event) => update('label', event.target.value)} /></label>
-    {parent && <Choice label={layoutArrangement(parent, device) === 'row' ? 'Align vertically' : 'Align block'} value={values.alignSelf} onChange={(value) => update('alignSelf', value)}
-      options={alignOptions} />}
+    {parentArrangement && <div className="layout-field-row">
+      {parentArrangement !== 'row' && <Choice label="Horizontal position" value={values.alignSelf}
+        onChange={(value) => update('alignSelf', value)} options={alignOptions} />}
+      <Choice label="Vertical position" value={values.alignY} onChange={(value) => update('alignY', value)} options={verticalOptions} />
+    </div>}
+    {(values.alignY === 'center' || values.alignY === 'end') && parent && parent.height === undefined &&
+      parent.responsive?.[device]?.height === undefined && <p className="layout-size-hint">Set the parent’s height if it needs more room for vertical positioning.</p>}
     {['input', 'select'].includes(node.type) && <label className="field-label">Placeholder<Input maxLength={150} value={values.placeholder} onChange={(event) => update('placeholder', event.target.value)} /></label>}
     {container && <>
       <Choice label="Arrangement" value={values.direction} onChange={(value) => update('direction', value)} options={layoutDirections.map((id) => [id, ({ row: 'Row', column: 'Stack', grid: 'Grid' })[id]])} />
@@ -247,13 +255,13 @@ function BlockDetails({ node, parent, layout, workspace, device, saving, autofoc
       <div className="layout-field-row"><label className="field-label">Gap<Input type="number" min={0} max={200} value={values.gap} placeholder="Default" onChange={(e) => update('gap', e.target.value)} /></label>
         <label className="field-label">Padding<Input type="number" min={0} max={200} value={values.padding} placeholder="Default" onChange={(e) => update('padding', e.target.value)} /></label></div>
     </>}
-    {node.id !== layout.model.root.id && <div className="layout-field-row">
-      {(['width', 'height'] as const).map((axis) => <label key={axis} className="field-label layout-size-field">{axis === 'width' ? 'Width' : 'Height'}
+    <div className="layout-field-row">
+      {(['width', 'height'] as const).filter((axis) => axis === 'height' || node.id !== layout.model.root.id).map((axis) => <label key={axis} className="field-label layout-size-field">{axis === 'width' ? 'Width' : 'Height'}
         <Input value={values[axis]} placeholder={viewport ? 'Inherit' : 'Auto'} pattern="auto|[0-9]+(?:\.[0-9]+)?%?" onChange={(event) => update(axis, event.target.value)} />
       </label>)}
-    </div>}
+    </div>
     {node.type === 'sidebar' && <p className="layout-size-hint">Sidebar width starts at {sidebarMinWidth} px when space allows.</p>}
-    {node.id !== layout.model.root.id && viewport && <p className="layout-size-hint">Sizes for {viewport}. An empty field inherits the base size.</p>}
+    {viewport && <p className="layout-size-hint">Sizes for {viewport}. An empty field inherits the base size.</p>}
     {!container && <label className="field-label">Repeat<Input type="number" min={1} max={30} value={values.repeat} onChange={(event) => update('repeat', Number(event.target.value))} /></label>}
     {!container && values.repeat > 1 && <Choice label="Repeat layout" value={values.repeatMode} options={[[ 'list', 'List' ], [ 'grid', 'Grid' ]]}
       onChange={(value) => update('repeatMode', value === 'grid' ? 'grid' : 'list')} />}

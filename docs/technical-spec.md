@@ -173,6 +173,8 @@ Canvas drops save a single hash-guarded edit. Sections, sidebars, and navigation
 
 Directional insertion places a chosen component before or after the anchor on the requested axis. When existing siblings need their current arrangement, the anchor and new component become siblings in a local row or stack. Properties preview as they are edited and save after a brief pause against the latest compatible layout hash.
 
+The optional `alignY` field sets a block's vertical position. Stacks distribute available height with block-axis margins, rows align within a flex line, and grids align within the block's cell. The screen and sections expose a Height property for designs that need more space.
+
 Removing a block with linked tasks requires confirmation of the affected task IDs and hashes. The write changes block links in those tasks to the screen ID and removes the subtree in the same transaction.
 
 ### 4.3 Data model (`athena-model`, P1) and sequence (`athena-sequence`, P1)

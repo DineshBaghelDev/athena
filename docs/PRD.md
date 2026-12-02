@@ -345,7 +345,7 @@ This layer is the product's main differentiator.
 
 ## 12. Documentation (P0)
 
-- In-place editing of rendered Markdown blocks, with source editing and a rendered reading view. Optional split view remains part of the documentation editor design.
+- Documents open directly for in-place editing of rendered Markdown blocks, with source editing available alongside the visual editor.
 - Headings, tables, lists, checklists, code blocks, links, Mermaid preview and **embedded live views** of Athena diagrams and layouts, such as `![[diagram-auth]]`, rendered read-only with click-through.
 - Document outline, search within the document and syntax highlighting.
 - Templates for PRD, technical specification, architecture decision record (ADR), implementation plan, testing plan, release checklist and agent handoff note.

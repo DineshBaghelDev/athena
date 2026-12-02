@@ -1,8 +1,6 @@
 import { createContext, createElement, lazy, Suspense, useContext, useLayoutEffect, useRef, useState,
   type HTMLAttributes, type KeyboardEvent, type PointerEvent } from 'react';
-import { Plus } from 'lucide-react';
 import type { Components, ExtraProps } from 'react-markdown';
-import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import '../live-markdown.css';
 
@@ -11,7 +9,7 @@ const blockTags = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'blockquote', 'ul', 
 type BlockTag = typeof blockTags[number];
 type EditRange = { start: number; end: number; tag: BlockTag };
 type ActiveBlock = EditRange & { source: string; before: string; after: string; append?: boolean };
-type InlineContext = { active: ActiveBlock | null; markdown: string; change: (value: string) => void; close: () => void; disabled: boolean };
+type InlineContext = { active: ActiveBlock | null; markdown: string; change: (value: string) => void; close: () => void; next: () => void; disabled: boolean };
 const InlineEdit = createContext<InlineContext | null>(null);
 
 const readComponents: Components = {
@@ -43,7 +41,9 @@ function renderedBlock(tag: BlockTag) {
 const liveComponents: Components = {
   ...Object.fromEntries(blockTags.map((tag) => [tag, renderedBlock(tag)])),
   img: readComponents.img,
-  a: ({ children }) => <span className="document-live-link">{children}</span>,
+  a: ({ href, children }) => href && /^(https?:|mailto:)/i.test(href)
+    ? <a href={href} target="_blank" rel="noreferrer" title="Ctrl or Command click to open"
+      onClick={(event) => { if (!event.ctrlKey && !event.metaKey) event.preventDefault(); }}>{children}</a> : <span>{children}</span>,
 };
 
 function headingMarkers(source: string, tag: BlockTag) {
@@ -56,14 +56,15 @@ function headingMarkers(source: string, tag: BlockTag) {
   return { prefix: hashes + space, suffix, needsSpace: !space };
 }
 
-function InlineBlock({ edit, markdown, change, close, disabled }: InlineContext & { edit: ActiveBlock }) {
+function InlineBlock({ edit, markdown, change, close, next, disabled, focus = true, activate }:
+  InlineContext & { edit: ActiveBlock; focus?: boolean; activate?: () => void }) {
   const field = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
-    if (!field.current) return;
+    if (!focus || !field.current) return;
     field.current.focus({ preventScroll: true });
     const end = field.current.value.length;
     field.current.setSelectionRange(end, end);
-  }, []);
+  }, [focus]);
   const { prefix, suffix, needsSpace } = headingMarkers(edit.source.slice(edit.start, edit.end), edit.tag);
   const raw = markdown.slice(edit.before.length + prefix.length, markdown.length - edit.after.length - suffix.length);
   const text = needsSpace && raw.startsWith(' ') ? raw.slice(1) : raw;
@@ -75,19 +76,36 @@ function InlineBlock({ edit, markdown, change, close, disabled }: InlineContext 
   }, [text]);
   const lineEnding = edit.source.includes('\r\n') ? '\r\n' : '\n';
   const heading = edit.tag.startsWith('h') && edit.tag !== 'hr';
-  return <div className="document-inline-block" data-inline-editor data-tag={edit.tag}>
-    <Textarea ref={field} aria-label={heading ? 'Edit heading' : edit.tag === 'p' ? 'Edit paragraph' : 'Edit Markdown block'}
+  const label = edit.append ? edit.source.trim() ? 'Continue writing' : 'Write Markdown' :
+    heading ? 'Edit heading' : edit.tag === 'p' ? 'Edit paragraph' : 'Edit Markdown block';
+  function write(value: string) {
+    const content = value.replace(/\r?\n/g, lineEnding);
+    change(edit.before + prefix + (needsSpace && content ? ' ' : '') + content + suffix + edit.after);
+  }
+  return <div className="document-inline-block" data-inline-editor data-tag={edit.tag} data-tail={!!edit.append}>
+    <Textarea ref={field} aria-label={label}
       rows={1} className="document-inline-field" readOnly={disabled} value={text} spellCheck={edit.tag !== 'pre'}
-      placeholder={edit.tag === 'p' ? 'Write Markdown…' : undefined}
-      onChange={(event) => {
-        const next = event.target.value.replace(/\r?\n/g, lineEnding);
-        change(edit.before + prefix + (needsSpace && next ? ' ' : '') + next + suffix + edit.after);
-      }}
+      placeholder={edit.tag === 'p' ? edit.append && edit.source.trim() ? 'Continue writing…' : 'Write Markdown…' : undefined}
+      onFocus={activate} onChange={(event) => write(event.target.value)}
       onBlur={close}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' || (event.key === 'Enter' && (heading || event.ctrlKey || event.metaKey))) {
+        if (event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) {
           event.preventDefault();
           close();
+          return;
+        }
+        if (event.key !== 'Enter' || event.shiftKey || disabled || event.nativeEvent.isComposing) return;
+        const field = event.currentTarget;
+        if ((heading || edit.tag === 'p') && text.trim() && !edit.after.trim() && field.selectionStart === field.value.length) {
+          event.preventDefault();
+          next();
+        } else if (heading) {
+          event.preventDefault();
+          close();
+        } else if (edit.tag === 'p') {
+          event.preventDefault();
+          field.setRangeText('\n\n', field.selectionStart, field.selectionEnd, 'end');
+          write(field.value);
         }
       }} />
   </div>;
@@ -98,6 +116,7 @@ export function LiveMarkdown({ markdown, change, disabled }: { markdown: string;
   const body = useRef<HTMLDivElement>(null);
   function select(event: PointerEvent<HTMLDivElement> | KeyboardEvent<HTMLDivElement>) {
     if (disabled || !(event.target instanceof HTMLElement) || event.target.closest('[data-inline-editor]')) return;
+    if ((event.ctrlKey || event.metaKey) && event.target.closest('a[href]')) return;
     let target = event.target;
     while (target.parentElement && target.parentElement !== body.current) target = target.parentElement;
     const { mdStart, mdEnd, mdTag } = target.dataset;
@@ -111,13 +130,16 @@ export function LiveMarkdown({ markdown, change, disabled }: { markdown: string;
   function begin(start: number, end: number, tag: BlockTag) {
     setActive({ start, end, tag, source: markdown, before: markdown.slice(0, start), after: markdown.slice(end) });
   }
-  function append() {
+  function endOfDocument(): ActiveBlock {
     const eol = markdown.includes('\r\n') ? '\r\n' : '\n';
     const gap = markdown.endsWith(eol + eol) || !markdown ? '' : markdown.endsWith(eol) ? eol : eol + eol;
     const start = markdown.length + gap.length;
-    setActive({ start, end: start, tag: 'p', source: markdown, before: markdown + gap, after: '', append: true });
+    return { start, end: start, tag: 'p', source: markdown, before: markdown + gap, after: '', append: true };
   }
-  const context = { active, markdown, change, disabled, close: () => setActive((current) => current === active ? null : current) };
+  const tail = active?.append ? active : endOfDocument();
+  const context = { active, markdown, change, disabled,
+    close: () => setActive((current) => current === active ? null : current),
+    next: () => setActive(endOfDocument()) };
   return <InlineEdit.Provider value={context}>
     <div ref={body} className="markdown-page document-live-body" aria-label="Editable Markdown document"
       onPointerDown={(event) => { if (event.button === 0) select(event); }}
@@ -125,10 +147,9 @@ export function LiveMarkdown({ markdown, change, disabled }: { markdown: string;
       <Suspense fallback={<p role="status">Opening Markdown…</p>}>
         <Markdown skipHtml components={liveComponents}>{active?.source ?? markdown}</Markdown>
       </Suspense>
-      {active?.append && <InlineBlock edit={active} {...context} />}
+      <InlineBlock key={tail.start} edit={tail} {...context} focus={!!active?.append || !markdown}
+        activate={disabled || active?.append ? undefined : () => setActive(tail)}
+        change={(value) => { if (!active?.append) setActive(tail); change(value); }} />
     </div>
-    {!active?.append && <Button type="button" size="sm" variant="ghost" className="document-append" disabled={disabled} onClick={append}>
-      <Plus />Add paragraph
-    </Button>}
   </InlineEdit.Provider>;
 }

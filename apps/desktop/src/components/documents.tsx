@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Check, FileText, Pencil, Plus } from 'lucide-react';
+import { Check, FileText, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -20,18 +20,20 @@ export function documentDraftChanged(draft: DocumentDraft) {
   return draft.title !== draft.originalTitle || draft.markdown !== draft.originalMarkdown;
 }
 
-export function DocumentSurface({ doc, draft, onNew, onEdit, onChange, onSave, onDiscard, onLayout, saving }: {
-  doc?: Document; draft?: DocumentDraft; onNew: () => void; onEdit: () => void; onChange: (draft: DocumentDraft) => void;
+export function DocumentSurface({ doc, draft, onNew, onChange, onSave, onDiscard, onLayout, saving }: {
+  doc?: Document; draft?: DocumentDraft; onNew: () => void; onChange: (draft: DocumentDraft) => void;
   onSave: () => Promise<void>; onDiscard: () => void; onLayout: (doc: Document) => void; saving: boolean;
 }) {
   const [mode, setMode] = useState<'visual' | 'source' | 'disk'>('visual');
   const [discard, setDiscard] = useState(false);
+  const [revision, resetEditor] = useState(0);
+  const current = draft ?? (doc && startDocumentDraft(doc));
   const changed = draft && documentDraftChanged(draft);
   const conflict = !!draft?.base && doc?.hash !== draft.base;
   const tooLong = !!draft && draft.markdown !== draft.originalMarkdown && draft.markdown.length > documentLimit;
   const canSave = !!draft?.title.trim() && (!draft.base || changed) && !conflict && !saving && !tooLong;
   useEffect(() => {
-    if (!draft) return;
+    if (!current) return;
     const save = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's' || event.altKey) return;
       event.preventDefault();
@@ -39,17 +41,24 @@ export function DocumentSurface({ doc, draft, onNew, onEdit, onChange, onSave, o
     };
     window.addEventListener('keydown', save);
     return () => window.removeEventListener('keydown', save);
-  }, [draft, canSave, onSave, discard]);
+  }, [current, canSave, onSave, discard]);
 
   function submit(event: FormEvent) { event.preventDefault(); if (canSave) void onSave(); }
-  function closeEditor() { if (changed) setDiscard(true); else onDiscard(); }
+  function discardChanges() {
+    setDiscard(false);
+    resetEditor((version) => version + 1);
+    setMode('visual');
+    onDiscard();
+  }
 
-  if (draft) return <>
+  if (current) return <>
     <header className="surface-bar" aria-label="Document actions">
-      <div className="surface-title"><h1>{draft.base ? 'Edit document' : 'New document'}</h1></div>
+      <div className="surface-title"><h1>{doc?.title ?? (current.base ? current.originalTitle : 'New document')}</h1></div>
       <div className="toolbar-actions">
-        <Button size="sm" variant="ghost" disabled={saving} onClick={closeEditor}>Cancel</Button>
-        <Button size="sm" disabled={!canSave} onClick={() => void onSave()}><Check />Save</Button>
+        {draft ? <>
+          <Button size="sm" variant="ghost" disabled={saving} onClick={() => changed ? setDiscard(true) : discardChanges()}>Cancel</Button>
+          <Button size="sm" disabled={!canSave} onClick={() => void onSave()}><Check />Save</Button>
+        </> : doc && <Button variant="outline" size="sm" disabled={saving} onClick={() => onLayout(doc)}>Design screen</Button>}
       </div>
     </header>
     <div className="document-scroll">
@@ -58,17 +67,17 @@ export function DocumentSurface({ doc, draft, onNew, onEdit, onChange, onSave, o
           <p>{doc ? 'This document changed on disk. Your draft is still here.' : 'The saved document was removed. Your draft is still here.'}</p>
           {doc && <Button type="button" size="sm" variant="outline" onClick={() => setMode(mode === 'disk' ? 'visual' : 'disk')}>{mode === 'disk' ? 'Return to draft' : 'View saved version'}</Button>}
         </div>}
-        <label className="field-label">Title<Input autoFocus required maxLength={150} value={draft.title} readOnly={saving}
-          placeholder="Name this document" onChange={(event) => onChange({ ...draft, title: event.target.value })} /></label>
+        <label className="field-label">Title<Input required maxLength={150} value={current.title} readOnly={saving}
+          placeholder="Name this document" onChange={(event) => onChange({ ...current, title: event.target.value })} /></label>
         <div className="document-modes" role="group" aria-label="Markdown view">
           <Button size="sm" type="button" variant="ghost" aria-pressed={mode === 'visual'} onClick={() => setMode('visual')}>Visual</Button>
           <Button size="sm" type="button" variant="ghost" aria-pressed={mode === 'source'} onClick={() => setMode('source')}>Source</Button>
         </div>
-        {mode === 'source' ? <Textarea aria-label="Markdown body" className="document-source" placeholder="Write in Markdown…" value={draft.markdown}
-          readOnly={saving} onChange={(event) => onChange({ ...draft, markdown: event.target.value })} /> :
+        {mode === 'source' ? <Textarea aria-label="Markdown body" className="document-source" placeholder="Write in Markdown…" value={current.markdown}
+          readOnly={saving} onChange={(event) => onChange({ ...current, markdown: event.target.value })} /> :
           mode === 'disk' && doc ? <div className="document-preview"><DocumentMarkdown markdown={documentMarkdown(doc.text)} /></div> :
-          <div className="document-live-panel"><LiveMarkdown markdown={draft.markdown} disabled={saving}
-            change={(markdown) => onChange({ ...draft, markdown })} /></div>}
+          <div className="document-live-panel"><LiveMarkdown key={(current.base ?? 'new') + ':' + revision} markdown={current.markdown} disabled={saving}
+            change={(markdown) => onChange({ ...current, markdown })} /></div>}
         {tooLong && <p className="workspace-error" role="alert">Keep the document under {documentLimit.toLocaleString()} characters.</p>}
       </form>
     </div>
@@ -76,21 +85,15 @@ export function DocumentSurface({ doc, draft, onNew, onEdit, onChange, onSave, o
       <DialogContent>
         <DialogHeader><DialogTitle>Discard changes?</DialogTitle><DialogDescription>This will discard the draft in this session.</DialogDescription></DialogHeader>
         <DialogFooter><Button variant="outline" onClick={() => setDiscard(false)}>Keep editing</Button>
-          <Button variant="destructive" onClick={onDiscard}>Discard draft</Button></DialogFooter>
+          <Button variant="destructive" onClick={discardChanges}>Discard draft</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </>;
 
   return <>
-    <header className="surface-bar"><div className="surface-title"><h1>{doc?.title ?? 'Docs'}</h1></div>
-      <div className="toolbar-actions">
-        {doc && <><Button variant="ghost" size="sm" onClick={onEdit}><Pencil />Edit</Button>
-          <Button variant="outline" size="sm" disabled={saving} onClick={() => onLayout(doc)}>Design screen</Button></>}
-        {!doc && <Button size="sm" onClick={onNew}><Plus />New doc</Button>}
-      </div>
+    <header className="surface-bar"><div className="surface-title"><h1>Docs</h1></div>
+      <Button size="sm" onClick={onNew}><Plus />New doc</Button>
     </header>
-    {doc ? <article className="document-scroll"><div className="document-reading">
-      {doc.body ? <DocumentMarkdown markdown={documentMarkdown(doc.text)} /> : <Button variant="ghost" onClick={onEdit}>Write something</Button>}
-    </div></article> : <div className="surface-empty"><FileText /><h2>No documents yet</h2><p>Start with a brief or record a decision.</p></div>}
+    <div className="surface-empty"><FileText /><h2>No documents yet</h2><p>Start with a brief or record a decision.</p></div>
   </>;
 }

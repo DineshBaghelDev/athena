@@ -3,7 +3,6 @@
 .document-live-body > :is(h1, h2, h3, h4, h5, h6)[data-md-start] { min-height: 1.25em; }
 .document-live-body > [data-md-start]:hover { box-shadow: 0 0 0 4px #f0f4fd; background-color: #f0f4fd; }
 .document-live-body > [data-md-start]:focus-visible { outline: 2px solid var(--color-ring); outline-offset: 3px; }
-.document-live-link { color: #27479e; text-decoration: underline; text-decoration-color: #a5b8e8; text-underline-offset: 2px; }
 .document-inline-block { margin-block: 8px; }
 .document-inline-block > .document-inline-field {
   width: 100%; min-height: 1.6em; padding: 0; border: 0; border-radius: 3px; outline: 1px solid #a7b9eb;
@@ -17,4 +16,4 @@
 .document-inline-block:is([data-tag='pre'], [data-tag='ul'], [data-tag='ol'], [data-tag='blockquote'], [data-tag='table'], [data-tag='hr']) > .document-inline-field {
   font-family: Consolas, 'Courier New', monospace; font-size: 13px;
 }
-.document-live-panel .document-append { margin-top: 8px; padding-inline: 3px; color: var(--muted-ink); }
+.document-inline-block[data-tail='true'] > .document-inline-field:not(:focus) { outline: none; background: transparent; }

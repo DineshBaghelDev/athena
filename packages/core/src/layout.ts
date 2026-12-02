@@ -9,6 +9,7 @@ export const layoutDirections = ['row', 'column', 'grid'] as const;
 export const layoutViewports = ['desktop', 'tablet', 'mobile'] as const;
 export const layoutSides = ['left', 'right', 'top', 'bottom'] as const;
 export const layoutAlignments = ['start', 'center', 'end', 'stretch'] as const;
+export const layoutVerticalPositions = ['start', 'center', 'end'] as const;
 export const layoutJustifications = ['start', 'center', 'end', 'space-between'] as const;
 export type LayoutKind = typeof layoutKinds[number];
 export type LayoutViewport = typeof layoutViewports[number];
@@ -18,6 +19,7 @@ const alignmentFields = {
   align: z.enum(layoutAlignments).optional(),
   justify: z.enum(layoutJustifications).optional(),
   alignSelf: z.enum(layoutAlignments).optional(),
+  alignY: z.enum(layoutVerticalPositions).optional(),
 };
 const projection = z.looseObject({
   direction: z.enum(layoutDirections).optional(), columns: z.number().int().min(1).max(12).optional(),
@@ -50,6 +52,7 @@ const legacyAlignments = {
   align: alignmentFields.align.catch(undefined),
   justify: alignmentFields.justify.catch(undefined),
   alignSelf: alignmentFields.alignSelf.catch(undefined),
+  alignY: alignmentFields.alignY.catch(undefined),
 };
 const layoutNode: z.ZodType<LayoutNode> = z.lazy(() => layoutFields.loose().extend({
   ...legacyAlignments,
@@ -181,7 +184,7 @@ export const layoutEdit = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('add-beside'), node: elementId, side: z.enum(layoutSides),
     kind: z.enum(layoutKinds), direction: z.enum(layoutDirections).optional(), viewport: z.enum(layoutViewports) }),
   z.object({ operation: z.literal('update'), node: elementId, fields: layoutFields,
-    clear: z.array(z.enum(['width', 'height', 'gap', 'padding', 'align', 'justify', 'alignSelf'])).max(7).optional(),
+    clear: z.array(z.enum(['width', 'height', 'gap', 'padding', 'align', 'justify', 'alignSelf', 'alignY'])).max(8).optional(),
     responsiveSize: z.object({
       viewport: z.enum(layoutViewports),
       width: size.nullable().optional(), height: size.nullable().optional(), grow: z.number().min(0).nullable().optional(),

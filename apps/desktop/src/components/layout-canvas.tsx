@@ -219,7 +219,8 @@ function WireNode({ node, base, depth, parent, parentDirection, next, device, st
   const columns = Math.min(maxColumns, Math.max(1, visible.length));
   const gap = settings.gap ?? (nav ? 8 : 0);
   const grid = direction === 'grid' ? wireGridTracks(visible, columns, gap, device, sizing) : undefined;
-  const horizontalAlignment = parentDirection !== 'row';
+  const parentArrangement = parent && layoutArrangement(parent, device);
+  const horizontalAlignment = parentArrangement !== 'row';
   const inheritedAlignment = parent?.responsive?.[device]?.align ?? parent?.align;
   const stretch = (settings.alignSelf ?? inheritedAlignment) === 'stretch' && horizontalAlignment;
   const width = wireWidth(node, device, sizing) ?? (stretch ? '100%' : undefined);
@@ -233,8 +234,12 @@ function WireNode({ node, base, depth, parent, parentDirection, next, device, st
     ...(direction === 'row' && visible.some((child) => child.type === 'sidebar') ? { flexWrap: 'wrap' } : {}),
     ...(parent && parentDirection === 'row' ? wireRowSizing(node, parent, width, grow) : {}),
     justifyContent: settings.justify, alignItems: grid ? undefined : settings.align, justifyItems: grid ? settings.align : undefined,
-    alignSelf: parent && layoutArrangement(parent, device) !== 'grid' ? settings.alignSelf : undefined,
-    justifySelf: parent && layoutArrangement(parent, device) === 'grid' ? settings.alignSelf : undefined };
+    alignSelf: parentArrangement === 'grid' ? settings.alignY : parentArrangement === 'row' ? settings.alignY ?? settings.alignSelf : settings.alignSelf,
+    justifySelf: parentArrangement === 'grid' ? settings.alignSelf : undefined,
+    ...(parentArrangement === 'column' && settings.alignY ? {
+      marginBlockStart: settings.alignY === 'start' ? undefined : 'auto',
+      marginBlockEnd: settings.alignY === 'end' ? undefined : 'auto',
+    } : {}) };
   const label = nodeTitle(node);
   const blockFace = <WireBlockFace {...{ node, label, state }} interactive={!!interactive}
     navigate={node.navigate && screenIds?.has(node.navigate) ? navigate : undefined} />;

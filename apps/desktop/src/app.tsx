@@ -238,10 +238,14 @@ export function App() {
             {screen === 'board' && <TaskBoard workspace={workspace} selectedId={taskId} selectedDiagram={diagram?.id} onSelect={setTaskId}
               onAction={apply} onReview={openReview} onCloseTask={() => setTaskId(null)} saving={busy} error={actionError} clearError={dismissError}
               onArtifact={(type, id, anchor) => { navigate(type === 'doc' ? 'notes' : type, id); if (type === 'layout') setLayoutBlock(anchor); }} />}
-            {screen === 'notes' && <DocumentSurface key={(noteKey ?? 'docs') + (documentDraft ? ':edit' : '')} doc={note} draft={documentDraft} onNew={newDoc}
-              saving={busy} onLayout={(brief) => setCreatingLayout({ brief })} onEdit={() => {
-                if (note) { setNoteId(note.id); setNoteDrafts((all) => ({ ...all, [note.id]: startDocumentDraft(note) })); }
-              }} onChange={(draft) => { if (noteKey) setNoteDrafts((all) => ({ ...all, [noteKey]: draft })); }} onSave={saveDoc}
+            {screen === 'notes' && <DocumentSurface key={noteKey ?? 'docs'} doc={note} draft={documentDraft} onNew={newDoc}
+              saving={busy} onLayout={(brief) => setCreatingLayout({ brief })}
+              onChange={(draft) => {
+                if (noteKey) {
+                  setNoteId(noteKey);
+                  setNoteDrafts((all) => ({ ...all, [noteKey]: draft }));
+                }
+              }} onSave={saveDoc}
               onDiscard={() => { if (noteKey) clearDocDraft(noteKey); if (noteId === newDocument) setNoteId(undefined); dismissError(); }} />}
             {screen === 'layout' && (layoutReview ? <LayoutReview key={layoutReview.id} proposal={layoutReview} busy={busy}
               onApprove={() => void approve()} onRequest={() => { dismissError(); setRequest(layoutReview); }} onClose={() => setInspector(false)}

@@ -139,3 +139,10 @@ The test used a separate writable workspace. The default Northstar project was l
 | In-place editing | Independent Chromium QA edited the second of two identical paragraphs, switched directly to a later heading after changing paragraph length, edited a nested list and a fenced block, and switched between Visual and Source with changes pending. Ctrl+S saved while the active block still held focus. |
 | Source preservation | The saved CRLF/BOM fixture matched the original bytes outside the intended replacements, including Markdown comments, hard breaks, nesting, and frontmatter. Both empty ATX heading forms retained their delimiters, and a newly appended paragraph rendered its formatting after save. |
 | Compact view and build | Visual editing fit at 390 px with all workspace navigation icons visible. The production build and all 29 tests passed. |
+
+## 2026-12-02 — Direct document entry and vertical positioning
+
+| Check | Result |
+| --- | --- |
+| Docs | Independent Chromium QA opened saved and blank documents directly, typed into rendered blocks, started the next paragraph with Enter, and saved with Ctrl+S while the editor had focus. Switching to Source and discarding a draft preserved the expected Markdown bytes, including comments, CRLF and BOM. |
+| Layouts | Independent Chromium QA used the button's Vertical position control in a workspace beside a sidebar. Centering worked in stacks, rows and grids, while horizontal placement stayed independent. Phone reflow, clearing a legacy position, shorter containers, screen Height and reopening the layout were exercised. |

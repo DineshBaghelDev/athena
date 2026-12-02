@@ -362,6 +362,7 @@ button:focus-visible, [role='button']:focus-visible, input:focus-visible, textar
 .wire-root { min-height: 48px; }
 .wire-block { position: relative; min-width: 0; max-width: 100%; overflow-wrap: anywhere; border-radius: 6px; color: #343e4e; font-size: 13px; }
 .wire-root[data-editing='true'] { position: relative; min-height: 138px; }
+.wire-root[data-sized-height='true'] { min-height: 0; }
 .wire-block[data-editing='true'] { cursor: grab; }
 .wire-block[data-editing='true']:hover:not([data-selected='true'], :has(.wire-block:hover)) { outline: 1px dashed #8298c0; outline-offset: 2px; }
 .wire-block[data-editing='true'][data-type='container'] { box-shadow: inset 0 0 0 1px #d9e0ec; }
