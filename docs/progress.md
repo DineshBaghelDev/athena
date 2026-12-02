@@ -19,6 +19,7 @@ Updated: 2026-12-02
 - Layout editing now supports placing block, row, and grid presets from a palette, dragging blocks between sections, and resizing selected blocks on the desktop canvas. These cover the placement and reordering portion of M5-03 and the direct sizing portion of M5-04.
 - Edge and corner resizing now works across desktop, tablet, and phone projections. Grids reclaim empty columns, navigation blocks can contain editable children, and explicit Preview supports sample form interactions and linked-screen navigation.
 - Layout blocks have directional insertion controls with local rows and stacks, and layouts preview and save property edits as they change. Delete removes selected layout subtrees or diagram nodes through the guarded write path, with diagram undo.
+- Docs opens in Visual mode when editing. Rendered blocks can be edited in place, and Source exposes the complete Markdown draft.
 - Projects can be created and opened in the local app. The connection dialog copies the project-specific Codex command and MCP configuration.
 
 ## Active

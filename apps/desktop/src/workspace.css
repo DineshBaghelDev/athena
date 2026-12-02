@@ -516,17 +516,18 @@ button:focus-visible, [role='button']:focus-visible, input:focus-visible, textar
   .app-shell { height: auto; min-height: 100dvh; overflow: visible; }
   .workspace-shell, .workspace-shell[data-inspector='true'] { grid-template-columns: minmax(0, 1fr); }
   .explorer {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center;
+    display: flex; align-items: center; gap: 3px;
     padding: 4px 7px; overflow: visible; border-right: 0; border-bottom: 1px solid var(--rule);
   }
   .workspace-brand, .jump-trigger { margin-bottom: 0; }
+  .workspace-brand { flex: 1 1 0; min-width: 0; }
   .brand-button { height: 39px; gap: 6px; padding-left: 4px; }
   .brand-text > span, .brand-caret { display: none; }
   .brand-mark { width: 26px; height: 26px; }
   .brand-mark svg { width: 15px; height: 15px; }
   .jump-trigger { width: 30px; padding: 0; justify-content: center; }
   .jump-trigger > span, .jump-trigger kbd { display: none; }
-  .explorer nav { margin-left: 3px; }
+  .explorer nav { flex: none; width: max-content; }
   .explorer nav > :not(.workspace-main-nav) { display: none; }
   .workspace-main-nav .mobile-artifact { display: inline-flex; justify-content: center; }
   .workspace-main-nav .nav-entry { width: 32px; padding-inline: 5px; justify-content: center; }

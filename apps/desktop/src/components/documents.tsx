@@ -1,13 +1,13 @@
-import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Check, FileText, Pencil, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { DocumentMarkdown, LiveMarkdown } from './live-markdown';
 import { documentLimit, documentMarkdown, type Document } from '../../../../packages/core/src/workspace.ts';
 
 export const newDocument = ':new';
-const Markdown = lazy(() => import('react-markdown'));
 export type DocumentDraft = { base?: string; originalTitle: string; originalMarkdown: string; title: string; markdown: string };
 
 export function startDocumentDraft(doc?: Document): DocumentDraft {
@@ -20,20 +20,11 @@ export function documentDraftChanged(draft: DocumentDraft) {
   return draft.title !== draft.originalTitle || draft.markdown !== draft.originalMarkdown;
 }
 
-export function DocumentMarkdown({ markdown }: { markdown: string }) {
-  return <div className="markdown-page"><Suspense fallback={<p role="status">Opening Markdown…</p>}><Markdown skipHtml components={{
-    img: ({ alt }) => alt ? <span>{alt}</span> : null,
-    a: ({ href, children }) => href && /^(https?:|mailto:)/i.test(href)
-      ? <a href={href} target="_blank" rel="noreferrer">{children}</a>
-      : <span>{children}</span>,
-  }}>{markdown}</Markdown></Suspense></div>;
-}
-
 export function DocumentSurface({ doc, draft, onNew, onEdit, onChange, onSave, onDiscard, onLayout, saving }: {
   doc?: Document; draft?: DocumentDraft; onNew: () => void; onEdit: () => void; onChange: (draft: DocumentDraft) => void;
   onSave: () => Promise<void>; onDiscard: () => void; onLayout: (doc: Document) => void; saving: boolean;
 }) {
-  const [mode, setMode] = useState<'write' | 'preview' | 'disk'>('write');
+  const [mode, setMode] = useState<'visual' | 'source' | 'disk'>('visual');
   const [discard, setDiscard] = useState(false);
   const changed = draft && documentDraftChanged(draft);
   const conflict = !!draft?.base && doc?.hash !== draft.base;
@@ -65,17 +56,19 @@ export function DocumentSurface({ doc, draft, onNew, onEdit, onChange, onSave, o
       <form className="document-editor" onSubmit={submit}>
         {conflict && <div className="document-conflict" role="alert">
           <p>{doc ? 'This document changed on disk. Your draft is still here.' : 'The saved document was removed. Your draft is still here.'}</p>
-          {doc && <Button type="button" size="sm" variant="outline" onClick={() => setMode(mode === 'disk' ? 'write' : 'disk')}>{mode === 'disk' ? 'Return to draft' : 'View saved version'}</Button>}
+          {doc && <Button type="button" size="sm" variant="outline" onClick={() => setMode(mode === 'disk' ? 'visual' : 'disk')}>{mode === 'disk' ? 'Return to draft' : 'View saved version'}</Button>}
         </div>}
         <label className="field-label">Title<Input autoFocus required maxLength={150} value={draft.title} readOnly={saving}
           placeholder="Name this document" onChange={(event) => onChange({ ...draft, title: event.target.value })} /></label>
         <div className="document-modes" role="group" aria-label="Markdown view">
-          <Button size="sm" type="button" variant="ghost" aria-pressed={mode === 'write'} onClick={() => setMode('write')}>Write</Button>
-          <Button size="sm" type="button" variant="ghost" aria-pressed={mode === 'preview'} onClick={() => setMode('preview')}>Preview</Button>
+          <Button size="sm" type="button" variant="ghost" aria-pressed={mode === 'visual'} onClick={() => setMode('visual')}>Visual</Button>
+          <Button size="sm" type="button" variant="ghost" aria-pressed={mode === 'source'} onClick={() => setMode('source')}>Source</Button>
         </div>
-        {mode === 'write' ? <Textarea aria-label="Markdown body" className="document-source" placeholder="Write in Markdown…" value={draft.markdown}
+        {mode === 'source' ? <Textarea aria-label="Markdown body" className="document-source" placeholder="Write in Markdown…" value={draft.markdown}
           readOnly={saving} onChange={(event) => onChange({ ...draft, markdown: event.target.value })} /> :
-          <div className="document-preview"><DocumentMarkdown markdown={mode === 'disk' && doc ? documentMarkdown(doc.text) : draft.markdown} /></div>}
+          mode === 'disk' && doc ? <div className="document-preview"><DocumentMarkdown markdown={documentMarkdown(doc.text)} /></div> :
+          <div className="document-live-panel"><LiveMarkdown markdown={draft.markdown} disabled={saving}
+            change={(markdown) => onChange({ ...draft, markdown })} /></div>}
         {tooLong && <p className="workspace-error" role="alert">Keep the document under {documentLimit.toLocaleString()} characters.</p>}
       </form>
     </div>

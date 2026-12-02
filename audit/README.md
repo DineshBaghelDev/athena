@@ -131,3 +131,11 @@ The test used a separate writable workspace. The default Northstar project was l
 | Mouse build | Built a screen from a blank layout with a Sidebar and Workspace beside it, dragged a Button into the Workspace, and centered it in the inspector. The alignment rendered before the save response and persisted after reload. Independent Chromium QA also exercised all four insertion sides, other siblings, mobile reflow, and invalid input. |
 | Keyboard removal | Delete kept ordinary text editing inside property fields. Deleting a layout section removed its child button and retained the linked task on the screen. Deleting a diagram node removed the incident connector, and Undo restored both. |
 | Automated verification | All 29 tests and the production build passed. Core tests cover directional grouping, legacy YAML and alignment reset, nested links, diagram undo and redo, and hash races. |
+
+## 2026-12-02 — Visual Markdown editing
+
+| Check | Result |
+| --- | --- |
+| In-place editing | Independent Chromium QA edited the second of two identical paragraphs, switched directly to a later heading after changing paragraph length, edited a nested list and a fenced block, and switched between Visual and Source with changes pending. Ctrl+S saved while the active block still held focus. |
+| Source preservation | The saved CRLF/BOM fixture matched the original bytes outside the intended replacements, including Markdown comments, hard breaks, nesting, and frontmatter. Both empty ATX heading forms retained their delimiters, and a newly appended paragraph rendered its formatting after save. |
+| Compact view and build | Visual editing fit at 390 px with all workspace navigation icons visible. The production build and all 29 tests passed. |
