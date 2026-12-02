@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, CirclePlus, Clipboard, Eye, Files, Link2, Monitor, PanelsTopLeft, Pencil, Plus, Smartphone, Tablet, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, CirclePlus, Clipboard, CornerLeftUp, Eye, Files, Link2, Monitor, PanelsTopLeft, Pencil, Plus, Smartphone, Tablet, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -8,7 +8,8 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { BlockPalette, LayoutDragContext, Wireframe, blockKinds, layoutGripId, nodeTitle, type LayoutDragItem, type Placement } from './layout-canvas';
-import { layoutDiff, layoutDirections, layoutKinds, layoutNodes, layoutTemplates, type LayoutBlockInput, type LayoutDocument, type LayoutFields, type LayoutKind, type LayoutNode, type LayoutViewport } from '../../../../packages/core/src/layout.ts';
+import type { WireDimensions } from './wire-sizing';
+import { layoutCanContain, layoutDiff, layoutDirections, layoutKinds, layoutNodes, layoutTemplates, layoutViewports, type LayoutBlockInput, type LayoutDocument, type LayoutFields, type LayoutKind, type LayoutNode, type LayoutViewport } from '../../../../packages/core/src/layout.ts';
 import { stageLabels, type Document, type Proposal, type Workspace } from '../../../../packages/core/src/workspace.ts';
 import type { Action } from '../../../../packages/core/src/workflow.ts';
 
@@ -68,13 +69,20 @@ function AddBlock({ add, disabled }: { add: (type: LayoutKind) => void; disabled
 }
 
 type BlockForm = { label: string; note: string; navigate: string; direction: string; columns: number; gap: string; padding: string;
-  width: string; height: string; placeholder: string; states: string[]; repeat: number };
+  width: string; height: string; placeholder: string; states: string[]; repeat: number; repeatMode: 'list' | 'grid' };
 export type LayoutBlockDraft = { initial: BlockForm; values: BlockForm };
 
-function blockForm(node: LayoutNode): BlockForm {
+function sizeViewport(node: LayoutNode, device: LayoutViewport): LayoutViewport | undefined {
+  const desktop = node.responsive?.desktop;
+  return device !== 'desktop' || desktop?.width !== undefined || desktop?.height !== undefined || desktop?.grow !== undefined ? device : undefined;
+}
+
+function blockForm(node: LayoutNode, viewport?: LayoutViewport): BlockForm {
+  const sizing = viewport ? node.responsive?.[viewport] : node;
   return { label: node.label ?? '', note: node.note ?? '', navigate: node.navigate ?? '',
-    direction: node.direction ?? 'column', columns: node.columns ?? 3, gap: String(node.gap ?? ''), padding: String(node.padding ?? ''),
-    width: String(node.width ?? ''), height: String(node.height ?? ''), placeholder: node.placeholder ?? '', states: node.states ?? [], repeat: node.repeat?.count ?? 1 };
+    direction: node.direction ?? (node.type === 'navbar' ? 'row' : 'column'), columns: node.columns ?? 3, gap: String(node.gap ?? ''), padding: String(node.padding ?? ''),
+    width: String(sizing?.width ?? ''), height: String(sizing?.height ?? ''), placeholder: node.placeholder ?? '',
+    states: node.states ?? [], repeat: node.repeat?.count ?? 1, repeatMode: node.repeat?.mode ?? 'list' };
 }
 
 const layoutSize = (raw: string) => /^\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : raw || undefined;
@@ -83,9 +91,10 @@ function editedFields(initial: BlockForm, values: BlockForm) {
   return (Object.keys(values) as (keyof BlockForm)[]).filter((key) => JSON.stringify(initial[key]) !== JSON.stringify(values[key]));
 }
 
-function BlockDetails({ node, layout, workspace, save, saving, autofocus, draft, onDraft }: { node: LayoutNode; layout: LayoutDocument; workspace: Workspace;
+function BlockDetails({ node, layout, workspace, device, save, saving, autofocus, draft, onDraft }: { node: LayoutNode; layout: LayoutDocument; workspace: Workspace; device: LayoutViewport;
   save: Write; saving: boolean; autofocus?: boolean; draft?: LayoutBlockDraft; onDraft: (value?: LayoutBlockDraft) => void }) {
-  const current = blockForm(node);
+  const viewport = sizeViewport(node, device);
+  const current = blockForm(node, viewport);
   const initial = draft?.initial ?? current;
   const edited = draft ? editedFields(initial, draft.values) : [];
   const values = { ...current, ...Object.fromEntries(edited.map((key) => [key, draft?.values[key]])) };
@@ -94,17 +103,24 @@ function BlockDetails({ node, layout, workspace, save, saving, autofocus, draft,
     const next = { ...values, [key]: value };
     onDraft(editedFields(current, next).length ? { initial: current, values: next } : undefined);
   }
-  const container = node.type === 'container';
+  const container = layoutCanContain(node);
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!edited.length || stale || saving) return;
-    const { label, note, navigate, direction, columns, gap, padding, width, height, placeholder, states, repeat } = values;
-    const formFields: LayoutFields = { label, note, navigate, placeholder, states, repeat: { count: repeat, mode: node.repeat?.mode },
+    const { label, note, navigate, direction, columns, gap, padding, width, height, placeholder, states, repeat, repeatMode } = values;
+    const formFields: LayoutFields = { label, note, navigate, placeholder, states, repeat: { count: repeat, mode: repeatMode },
       width: layoutSize(width.trim()), height: layoutSize(height.trim()),
       direction: direction as LayoutFields['direction'], columns, gap: gap ? Number(gap) : undefined, padding: padding ? Number(padding) : undefined };
-    const fields = Object.fromEntries(edited.map((key) => [key, formFields[key]]));
-    const clear = (['width', 'height', 'gap', 'padding'] as const).filter((key) => edited.includes(key) && formFields[key] === undefined);
-    if (await save({ type: 'edit-layout', target: layout.id, base: layout.hash, change: { operation: 'update', node: node.id, fields, clear } })) onDraft();
+    const baseEdits = edited.filter((key): key is Exclude<keyof BlockForm, 'repeatMode'> =>
+      key !== 'repeatMode' && (!viewport || (key !== 'width' && key !== 'height')));
+    if (edited.includes('repeatMode') && !baseEdits.includes('repeat')) baseEdits.push('repeat');
+    const fields: LayoutFields = Object.fromEntries(baseEdits.map((key) => [key, formFields[key]]));
+    const clear = (['width', 'height', 'gap', 'padding'] as const).filter((key) => baseEdits.includes(key) && formFields[key] === undefined);
+    const responsiveSize = viewport ? { viewport,
+      ...(edited.includes('width') ? { width: formFields.width ?? null } : {}),
+      ...(edited.includes('height') ? { height: formFields.height ?? null } : {}),
+    } : undefined;
+    if (await save({ type: 'edit-layout', target: layout.id, base: layout.hash, change: { operation: 'update', node: node.id, fields, clear, responsiveSize } })) onDraft();
   }
   return <form className="layout-form block-properties" onSubmit={(event) => void submit(event)}>
     {stale && <div className="workspace-error" role="status"><p>This screen changed since these fields loaded. Reload the latest values to continue editing.</p>
@@ -120,11 +136,14 @@ function BlockDetails({ node, layout, workspace, save, saving, autofocus, draft,
     </>}
     {node.id !== layout.model.root.id && <div className="layout-field-row">
       {(['width', 'height'] as const).map((axis) => <label key={axis} className="field-label layout-size-field">{axis === 'width' ? 'Width' : 'Height'}
-        <Input value={values[axis]} placeholder="Auto" pattern="auto|[0-9]+(?:\.[0-9]+)?%?" onChange={(event) => update(axis, event.target.value)} />
+        <Input value={values[axis]} placeholder={viewport ? 'Inherit' : 'Auto'} pattern="auto|[0-9]+(?:\.[0-9]+)?%?" onChange={(event) => update(axis, event.target.value)} />
       </label>)}
     </div>}
+    {node.id !== layout.model.root.id && viewport && <p className="layout-size-hint">Sizes for {viewport}. An empty field inherits the base size.</p>}
     {!container && <label className="field-label">Repeat<Input type="number" min={1} max={30} value={values.repeat} onChange={(event) => update('repeat', Number(event.target.value))} /></label>}
-    {node.type === 'button' && <Choice label="Opens screen" value={values.navigate} onChange={(value) => update('navigate', value)} options={[[ '', 'No destination' ],
+    {!container && values.repeat > 1 && <Choice label="Repeat layout" value={values.repeatMode} options={[[ 'list', 'List' ], [ 'grid', 'Grid' ]]}
+      onChange={(value) => update('repeatMode', value === 'grid' ? 'grid' : 'list')} />}
+    {['button', 'card'].includes(node.type) && <Choice label="Opens screen" value={values.navigate} onChange={(value) => update('navigate', value)} options={[[ '', 'No destination' ],
       ...workspace.layouts.filter(({ id }) => id !== layout.id).map(({ id, title }) => [id, title] as const)]} />}
     <label className="field-label">Implementation notes<Textarea value={values.note} maxLength={6000} placeholder="Describe what should happen" onChange={(e) => update('note', e.target.value)} /></label>
     <fieldset className="layout-states"><legend>States to cover</legend>{availableStates.slice(1).map((state) => <Button key={state} type="button" size="xs" variant="outline"
@@ -135,25 +154,27 @@ function BlockDetails({ node, layout, workspace, save, saving, autofocus, draft,
 }
 
 type LayoutSurfaceProps = {
-  workspace: Workspace; layout?: LayoutDocument; onCreate: () => void; onDoc: (id: string) => void; onScreen: (id: string) => void; onTask: (id: string) => void;
+  workspace: Workspace; layout?: LayoutDocument; onCreate: () => void; onDoc: (id: string) => void;
+  onScreen: (id: string, previewDevice?: LayoutViewport) => void; onTask: (id: string) => void;
   block?: string; onConnect: () => void; save: Write; saving: boolean; error: string;
   initialTab: 'block' | 'work';
+  previewDevice?: LayoutViewport;
   blockDrafts: Record<string, LayoutBlockDraft>; onDraft: (keys: string[], draft?: LayoutBlockDraft) => void;
 };
 
-export function LayoutSurface({ workspace, layout, block, initialTab, onCreate, onDoc, onScreen, onTask, onConnect, save, saving, error, blockDrafts, onDraft }: LayoutSurfaceProps) {
+export function LayoutSurface({ workspace, layout, block, initialTab, previewDevice, onCreate, onDoc, onScreen, onTask, onConnect, save, saving, error, blockDrafts, onDraft }: LayoutSurfaceProps) {
   if (!layout) return <><header className="surface-bar"><div className="surface-title"><h1>Layouts</h1></div><Button size="sm" onClick={onCreate}><Plus />New layout</Button></header>
     <div className="surface-empty"><PanelsTopLeft /><h2>No screens yet</h2><p>Lay out a screen and turn it into work for an agent.</p><Button variant="outline" onClick={onConnect}>Connect an agent</Button></div></>;
-  return <LayoutEditor key={layout.id + ':' + (block ?? '') + ':' + initialTab} {...{ workspace, layout, block, initialTab, onCreate, onDoc, onScreen, onTask, onConnect, save, saving, error, blockDrafts, onDraft }} />;
+  return <LayoutEditor key={layout.id + ':' + (block ?? '') + ':' + initialTab} {...{ workspace, layout, block, initialTab, previewDevice, onCreate, onDoc, onScreen, onTask, onConnect, save, saving, error, blockDrafts, onDraft }} />;
 }
 
-function LayoutEditor({ workspace, layout, block, initialTab, onCreate, onDoc, onScreen, onTask, onConnect, save, saving, error, blockDrafts, onDraft }:
+function LayoutEditor({ workspace, layout, block, initialTab, previewDevice, onCreate, onDoc, onScreen, onTask, onConnect, save, saving, error, blockDrafts, onDraft }:
   LayoutSurfaceProps & { layout: LayoutDocument }) {
   const root = layout.model.root;
   const [selected, select] = useState(block ?? root.id);
-  const [device, setDevice] = useState<LayoutViewport>('desktop');
+  const [device, setDevice] = useState<LayoutViewport>(previewDevice ?? 'desktop');
   const [state, setState] = useState('default');
-  const [preview, setPreview] = useState(false);
+  const [preview, setPreview] = useState(!!previewDevice);
   const [tab, setTab] = useState(initialTab);
   const [settings, setSettings] = useState(false);
   const [remove, setRemove] = useState(false);
@@ -168,7 +189,7 @@ function LayoutEditor({ workspace, layout, block, initialTab, onCreate, onDoc, o
   function selectBlock(id: string) { select(id); setTab('block'); }
   const nodes = [...layoutNodes(root)];
   const active = nodes.find(({ id }) => id === selected) ?? root;
-  const draftKey = (id: string) => layout.id + '#' + id;
+  const draftKey = (id: string, viewport = device) => layout.id + '#' + id + '/' + viewport;
   const parent = nodes.find((node) => node.children?.some(({ id }) => id === active.id));
   const siblings = parent?.children ?? [];
   const position = siblings.findIndex(({ id }) => id === active.id);
@@ -183,7 +204,7 @@ function LayoutEditor({ workspace, layout, block, initialTab, onCreate, onDoc, o
     ' Propose the wireframe and small implementation tasks with create_plan using the layout hash. Attach each task to block IDs, record dependencies, and give each task observable acceptance checks. Include relevant mobile and loading, empty, and error behavior. Wait for human approval before starting implementation.';
   const change = (patch: Extract<Action, { type: 'edit-layout' }>['change'], base = layout.hash) => save({ type: 'edit-layout', target: layout.id, base, change: patch });
   async function add(block: LayoutBlockInput) {
-    const holder = active.type === 'container' ? active : parent?.type === 'container' ? parent : root;
+    const holder = layoutCanContain(active) ? active : parent && layoutCanContain(parent) ? parent : root;
     const added = await change({ operation: 'add', parent: holder.id, after: holder === parent ? active.id : undefined, ...block });
     if (added) { selectBlock(added); setFocusBlock(added); }
   }
@@ -196,9 +217,14 @@ function LayoutEditor({ workspace, layout, block, initialTab, onCreate, onDoc, o
       if (keyboard) setFocusGrip({ id: saved });
     }
   }
-  function resize(id: string, axis: 'width' | 'height', value: number, base: string) {
+  function resize(id: string, dimensions: WireDimensions, base: string) {
     const node = nodes.find((entry) => entry.id === id);
-    void change({ operation: 'update', node: id, fields: { [axis]: value, ...(axis === 'width' && node?.grow ? { grow: 0 } : {}) } }, base);
+    if (!node) return;
+    const viewport = sizeViewport(node, device);
+    const grow = node.responsive?.[device]?.grow ?? node.grow;
+    const fields = { ...dimensions, ...(dimensions.width !== undefined && grow ? { grow: 0 } : {}) };
+    void change({ operation: 'update', node: id, fields: viewport ? {} : fields,
+      responsiveSize: viewport ? { ...fields, viewport } : undefined }, base);
   }
   async function plan() {
     if (await save({ type: 'plan-layout', target: layout.id, base: layout.hash, node: active.id })) setTab('work');
@@ -234,7 +260,8 @@ function LayoutEditor({ workspace, layout, block, initialTab, onCreate, onDoc, o
         {showOutline && <div className="layout-outline" aria-label="Screen structure">{outline(root)}</div>}
         {preview && nodes.some((node) => node.states?.length) && <div className="layout-state-control"><Choice label="Preview state" value={state} onChange={setState}
           options={availableStates.filter((item) => item === 'default' || nodes.some((node) => node.states?.includes(item))).map((item) => [item, item])} /></div>}
-        <Wireframe layout={layout} device={device} state={preview ? state : 'default'} navigate={onScreen}
+        <Wireframe layout={layout} device={device} state={preview ? state : 'default'} navigate={(id) => onScreen(id, device)} interactive={preview}
+          screenIds={preview ? new Set(workspace.layouts.map(({ id }) => id)) : undefined}
           edit={preview ? undefined : { selected: active.id, select: selectBlock, disabled: saving, resize }} />
       </div>
       {!preview && <aside className="layout-inspector" aria-label="Layout details">
@@ -243,6 +270,9 @@ function LayoutEditor({ workspace, layout, block, initialTab, onCreate, onDoc, o
           <Button size="sm" variant="ghost" aria-pressed={tab === 'work'} onClick={() => setTab('work')}>Work plan{tasks.length ? ` · ${tasks.length}` : ''}</Button>
         </div>
         {tab === 'block' ? <>
+          {parent && <Button variant="ghost" size="xs" className="layout-parent" onClick={() => selectBlock(parent.id)}>
+            <CornerLeftUp />Select {parent === root ? 'screen' : nodeTitle(parent)}
+          </Button>}
           <div className="layout-block-heading"><h2>{active === root ? 'Screen' : nodeTitle(active)}</h2>
             {active !== root && <div className="toolbar-actions">
               <Button variant="ghost" size="icon-xs" aria-label="Move block up" disabled={saving || position <= 0} onClick={() => void change({ operation: 'move', node: active.id, by: -1 })}><ArrowUp /></Button>
@@ -250,9 +280,9 @@ function LayoutEditor({ workspace, layout, block, initialTab, onCreate, onDoc, o
               <Button variant="ghost" size="icon-xs" aria-label="Remove block" disabled={saving} onClick={() => setRemove(true)}><Trash2 /></Button>
             </div>}
           </div>
-          <BlockDetails key={active.id} node={active} layout={layout} workspace={workspace} save={save} saving={saving} autofocus={focusBlock === active.id}
+          <BlockDetails key={active.id} node={active} layout={layout} workspace={workspace} device={device} save={save} saving={saving} autofocus={focusBlock === active.id}
             draft={blockDrafts[draftKey(active.id)]} onDraft={(draft) => onDraft([draftKey(active.id)], draft)} />
-          {active !== root && <Button variant="ghost" size="sm" onClick={() => selectBlock(root.id)}>Select screen</Button>}
+          {parent && parent !== root && <Button variant="ghost" size="sm" onClick={() => selectBlock(root.id)}>Select screen</Button>}
         </> : <div className="layout-work-plan">
           {tasks.length ? <><h2>Implementation tasks</h2>{tasks.map((task) => <Button key={task.id} variant="ghost" className="layout-task" onClick={() => onTask(task.id)}>
             <span>{task.title}</span><Badge variant="secondary">{stageLabels[task.status]}</Badge></Button>)}
@@ -280,7 +310,7 @@ function LayoutEditor({ workspace, layout, block, initialTab, onCreate, onDoc, o
     <Dialog open={remove} onOpenChange={setRemove}><DialogContent>
       <DialogHeader><DialogTitle>Remove {nodeTitle(active)}?</DialogTitle><DialogDescription>This also removes any blocks inside it.</DialogDescription></DialogHeader>
       <DialogFooter><Button variant="outline" onClick={() => setRemove(false)}>Cancel</Button><Button variant="destructive" disabled={saving}
-        onClick={async () => { if (await change({ operation: 'remove', node: active.id })) { onDraft([...layoutNodes(active)].map(({ id }) => draftKey(id))); select(parent?.id ?? root.id); setRemove(false); } }}>Remove block</Button></DialogFooter>
+        onClick={async () => { if (await change({ operation: 'remove', node: active.id })) { onDraft([...layoutNodes(active)].flatMap(({ id }) => layoutViewports.map((viewport) => draftKey(id, viewport)))); select(parent?.id ?? root.id); setRemove(false); } }}>Remove block</Button></DialogFooter>
     </DialogContent></Dialog>
   </>;
 }

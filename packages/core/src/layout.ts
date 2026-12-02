@@ -26,6 +26,9 @@ export type LayoutNode = LayoutFields & {
   id: string; type: string; children?: LayoutNode[];
   responsive?: Partial<Record<LayoutViewport, z.infer<typeof projection>>>;
 };
+export function layoutCanContain(node: Pick<LayoutNode, 'type'>) {
+  return node.type === 'container' || node.type === 'sidebar' || node.type === 'navbar';
+}
 const layoutNode: z.ZodType<LayoutNode> = z.lazy(() => layoutFields.loose().extend({
   id: elementId, type: z.string().min(1), children: z.array(layoutNode).optional(),
   responsive: z.partialRecord(z.enum(layoutViewports), projection).optional(),
@@ -153,7 +156,11 @@ export const layoutEdit = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('add'), parent: elementId, before: elementId.optional(), after: elementId.optional(),
     kind: z.enum(layoutKinds), direction: z.enum(layoutDirections).optional() }),
   z.object({ operation: z.literal('update'), node: elementId, fields: layoutFields,
-    clear: z.array(z.enum(['width', 'height', 'gap', 'padding'])).max(4).optional() }),
+    clear: z.array(z.enum(['width', 'height', 'gap', 'padding'])).max(4).optional(),
+    responsiveSize: z.object({
+      viewport: z.enum(layoutViewports),
+      width: size.nullable().optional(), height: size.nullable().optional(), grow: z.number().min(0).nullable().optional(),
+    }).optional() }),
   z.object({ operation: z.literal('move'), node: elementId, by: z.union([z.literal(-1), z.literal(1)]) }),
   z.object({ operation: z.literal('relocate'), node: elementId, parent: elementId, before: elementId.optional() }),
   z.object({ operation: z.literal('remove'), node: elementId }),
@@ -172,7 +179,7 @@ export function layoutBlockPath(node: LayoutNode, id: string, path: (string | nu
 export function layoutNewBlock(id: string, type: LayoutKind, direction: NonNullable<LayoutFields['direction']> = 'column'): LayoutNode {
   const labels: Record<LayoutKind, string> = { container: 'Section', navbar: 'Navigation', sidebar: 'Sidebar', heading: 'Heading', text: 'Text',
     button: 'Button', input: 'Text input', select: 'Select an option', checkbox: 'Checkbox', card: 'Card', list: 'List', table: 'Table', image: 'Image', divider: '' };
-  return { id, type, label: labels[type], ...(type === 'container' ? {
+  return { id, type, label: labels[type], ...(type === 'sidebar' || type === 'navbar' ? { children: [] } : {}), ...(type === 'container' ? {
     direction, label: direction === 'row' ? 'Row' : direction === 'grid' ? 'Grid' : labels.container,
     gap: 12, padding: 12, children: [],
   } : {}) };
@@ -213,6 +220,18 @@ export function editLayoutBlock(text: string, model: LayoutModel, change: Layout
       if (value === undefined || value === '') yaml.deleteIn(fieldPath);
       else if (isScalar(existing) && typeof value !== 'object') existing.value = value;
       else yaml.setIn(fieldPath, value);
+    }
+    if (change.responsiveSize) {
+      const { viewport, ...fields } = change.responsiveSize;
+      const viewportPath = [...path, 'responsive', viewport];
+      for (const [key, value] of Object.entries(fields)) {
+        if (value === undefined) continue;
+        const fieldPath = [...viewportPath, key];
+        const existing = yaml.getIn(fieldPath, true);
+        if (value === null) { if (existing !== undefined) yaml.deleteIn(fieldPath); }
+        else if (isScalar(existing)) existing.value = value;
+        else yaml.setIn(fieldPath, value);
+      }
     }
   } else if (change.operation === 'remove') yaml.deleteIn(path);
   else {

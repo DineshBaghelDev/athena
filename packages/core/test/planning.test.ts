@@ -158,6 +158,37 @@ test('screen proposal approval preserves surrounding Markdown and retained node 
   assert.equal(current().layouts[0].text, text.replace('label: Before', 'label: After'));
 });
 
+test('navigation blocks accept children and viewport sizing changes preserve other overrides', () => {
+  const { current, apply } = project();
+  const target = apply({ type: 'create-layout', title: 'Navigation layout', template: 'dashboard' }, 'nav');
+  const layout = () => current().layouts[0]!;
+  const edit = (change: unknown, nonce: string) => apply({ type: 'edit-layout', target, base: layout().hash, change }, nonce);
+  const find = (id: string) => [...layoutNodes(layout().model.root)].find((node) => node.id === id)!;
+  const sidebar = edit({ operation: 'add', parent: 'dashboard', kind: 'sidebar' }, 'sidebar');
+  const link = edit({ operation: 'add', parent: 'navigation', kind: 'button' }, 'link');
+  edit({ operation: 'relocate', node: link, parent: sidebar }, 'move');
+  assert.equal(find(sidebar).children?.[0].id, link);
+  assert.throws(() => edit({ operation: 'relocate', node: sidebar, parent: sidebar }, 'cycle'), /itself/);
+
+  const existing = layout();
+  const model = structuredClone(existing.model);
+  const node = [...layoutNodes(model.root)].find(({ id }) => id === sidebar)!;
+  node.width = 220;
+  node.responsive = { tablet: { width: 166 }, mobile: { direction: 'column', hidden: false, width: '80%' } };
+  const proposalId = apply({ type: 'propose', target, base: existing.hash, title: 'Set baseline sizes',
+    summary: 'Keep authored tablet and phone projections.', content: { model } }, 'projection', agent);
+  const proposal = current().proposals.find(({ id }) => id === proposalId)!;
+  apply({ type: 'approve', proposal: proposalId, base: proposal.hash, contentBase: proposal.screen?.proposed?.hash }, 'approve-sizes');
+  edit({ operation: 'update', node: sidebar, fields: {}, responsiveSize: { viewport: 'mobile', width: 184, height: 140 } }, 'resize');
+  assert.equal(find(sidebar).width, 220);
+  assert.deepEqual(find(sidebar).responsive, {
+    tablet: { width: 166 },
+    mobile: { direction: 'column', hidden: false, width: 184, height: 140 },
+  });
+  edit({ operation: 'update', node: sidebar, fields: {}, responsiveSize: { viewport: 'mobile', width: null, height: undefined } }, 'inherit');
+  assert.deepEqual(find(sidebar).responsive?.mobile, { direction: 'column', hidden: false, height: 140 });
+});
+
 test('the next task surfaces overlap with a live claim and ignores expired claims', () => {
   const taskSource = (id: string, fields: Record<string, unknown>) => {
     const path = 'tasks/' + id + '.md';

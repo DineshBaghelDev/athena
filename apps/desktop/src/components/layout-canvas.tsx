@@ -1,15 +1,16 @@
-import { useCallback, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import {
   DndContext, DragOverlay, KeyboardSensor, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors,
   type CollisionDetection, type KeyboardCoordinateGetter,
 } from '@dnd-kit/core';
 import {
-  ArrowRight, BetweenHorizontalStart, Columns2, GripVertical, Grid2X2, Heading, Image, LayoutPanelTop, List, MousePointer2,
+  BetweenHorizontalStart, Columns2, GripVertical, Grid2X2, Heading, Image, LayoutPanelTop, List, MousePointer2,
   PanelsTopLeft, RectangleEllipsis, Square, SquareCheck, Table2, TextCursorInput, Type,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { layoutNodes, type LayoutBlockInput, type LayoutDocument, type LayoutKind, type LayoutNode, type LayoutViewport } from '../../../../packages/core/src/layout.ts';
+import { layoutCanContain, layoutNodes, type LayoutBlockInput, type LayoutDocument, type LayoutKind, type LayoutNode, type LayoutViewport } from '../../../../packages/core/src/layout.ts';
+import { WireBlockFace, WireNavigationChrome } from './wire-block-face';
+import { wireGridTracks, wireResizeWidthLimit, wireRowSizing, wireWidth, type WireDimensions, type WireResizeDraft } from './wire-sizing';
 
 export const blockKinds = {
   container: { label: 'Section', icon: Square }, navbar: { label: 'Navigation', icon: LayoutPanelTop },
@@ -68,7 +69,7 @@ export function LayoutDragContext({ children, base, disabled, onPlace }: {
     });
     // A component's body also targets its closest edge. A section's body accepts children.
     const picked = hits[0]?.data?.droppableContainer.data.current as DropPoint | undefined;
-    if (block && block.dataset.type !== 'container' && picked?.side === 'inside') {
+    if (block && block.dataset.container !== 'true' && picked?.side === 'inside') {
       const before = args.droppableRects.get(block.dataset.block + ':before');
       const after = args.droppableRects.get(block.dataset.block + ':after');
       if (before && after) {
@@ -178,52 +179,66 @@ function PaletteBlock({ kind, disabled, onAdd }: { kind: LayoutKind | 'row' | 'g
 
 type WireframeEdit = {
   selected: string; select: (id: string) => void; disabled: boolean;
-  resize: (id: string, axis: 'width' | 'height', size: number, base: string) => void;
+  resize: (id: string, dimensions: WireDimensions, base: string) => void;
 };
 type WireframeProps = {
-  layout: LayoutDocument; device: LayoutViewport; state: string; edit?: WireframeEdit; navigate?: (id: string) => void;
+  layout: LayoutDocument; device: LayoutViewport; state: string; edit?: WireframeEdit; interactive?: boolean; navigate?: (id: string) => void;
+  screenIds?: ReadonlySet<string>;
 };
 type WireNodeProps = Omit<WireframeProps, 'layout'> & {
   node: LayoutNode; base: string; depth: number; parent?: LayoutNode; parentDirection?: string; next?: string;
+  sizing?: WireResizeDraft; setSizing: (draft?: WireResizeDraft) => void;
 };
 
-export function Wireframe({ layout, device, state, edit, navigate }: WireframeProps) {
+export function Wireframe({ layout, device, state, edit, navigate, interactive, screenIds }: WireframeProps) {
   const size = layout.model.viewports?.[device]?.split('x', 1)[0];
+  const [sizing, setSizing] = useState<WireResizeDraft>();
   return <div className="wireframe" data-device={device} data-layout-frame={edit ? '' : undefined} style={{ maxWidth: size ? Number(size) : deviceWidths[device] }}>
-    <WireNode node={layout.model.root} base={layout.hash} depth={0} {...{ device, state, edit, navigate }} />
+    <WireNode node={layout.model.root} base={layout.hash} depth={0} {...{ device, state, edit, navigate, interactive, screenIds, sizing, setSizing }} />
   </div>;
 }
 
-function WireNode({ node, base, depth, parent, parentDirection, next, device, state, edit, navigate }: WireNodeProps) {
+function WireNode({ node, base, depth, parent, parentDirection, next, device, state, edit, navigate, interactive, screenIds, sizing, setSizing }: WireNodeProps) {
   const settings = { ...node, ...node.responsive?.[device] };
   if (settings.hidden) return null;
-  const direction = device === 'mobile' && !node.responsive?.mobile?.direction && settings.direction === 'row' ? 'column' : settings.direction;
-  const columns = node.responsive?.[device]?.columns ?? (device === 'mobile' ? 1 : device === 'tablet' ? Math.min(settings.columns ?? 2, 2) : settings.columns ?? 3);
-  const style: CSSProperties = { width: device === 'mobile' && typeof settings.width !== 'number' ? undefined : settings.width,
-    height: settings.height, flexGrow: settings.grow, gap: settings.gap, padding: settings.padding,
-    ...(direction === 'grid' ? { display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } : direction ? { display: 'flex', flexDirection: direction } : {}) };
-  const label = nodeTitle(node);
+  const nav = node.type === 'sidebar' || node.type === 'navbar' ? node.type : undefined;
+  const container = layoutCanContain(node);
   const children = node.children ?? [];
-  const container = node.type === 'container';
-  const action = !edit && node.navigate && navigate ? <Button size="sm" disabled={state === 'disabled' && !!node.states?.includes('disabled')}
-    type="button" onClick={() => navigate(node.navigate!)}>{label}<ArrowRight /></Button> : <span className="wire-button">{label}</span>;
-  let face: ReactNode;
-  if (node.states?.includes(state) && state !== 'default' && state !== 'disabled') face = <div className="wire-state">{state === 'empty' ? 'Nothing here yet' : state === 'loading' ? 'Loading…' : 'Could not load'}</div>;
-  else if (container || children.length) face = children.map((child, index) => <WireNode key={child.id} node={child} parent={node}
-    next={children[index + 1]?.id} depth={depth + 1} parentDirection={direction === 'grid' && columns === 1 ? 'column' : direction} {...{ base, device, state, edit, navigate }} />);
-  else if (node.type === 'button') face = action;
-  else if (node.type === 'heading') face = <strong className="wire-heading">{label}</strong>;
-  else if (node.type === 'input' || node.type === 'select') face = <label className="wire-input"><span>{label}</span><Input tabIndex={-1} readOnly placeholder={node.placeholder ?? (node.type === 'select' ? 'Select…' : '')} /></label>;
-  else if (node.type === 'checkbox') face = <span className="wire-check"><i />{label}</span>;
-  else if (node.type === 'divider') face = <hr />;
-  else if (['card', 'table', 'list', 'image'].includes(node.type)) face = <div className="wire-structured"><strong>{label}</strong>{(node.type === 'list' || node.type === 'table') && <span><i /><i /><i /></span>}</div>;
-  else face = <span>{label}</span>;
-  if (node.repeat && node.repeat.count > 1 && !children.length) face = <div className="wire-repeat" data-grid={node.repeat.mode === 'grid'}>
-    {Array.from({ length: node.repeat.count }, (_, index) => <span key={index}>{face}</span>)}
+  const visible = children.filter((child) => !(child.responsive?.[device]?.hidden ?? child.hidden));
+  const arrangement = settings.direction ?? (nav === 'navbar' ? 'row' : container ? 'column' : undefined);
+  const direction = device === 'mobile' && !node.responsive?.mobile?.direction && arrangement === 'row' && nav !== 'navbar' ? 'column' : arrangement;
+  const maxColumns = node.responsive?.[device]?.columns ?? (device === 'mobile' ? 1 : device === 'tablet' ? Math.min(settings.columns ?? 2, 2) : settings.columns ?? 3);
+  const columns = Math.min(maxColumns, Math.max(1, visible.length));
+  const gap = settings.gap ?? (nav ? 8 : 0);
+  const grid = direction === 'grid' ? wireGridTracks(visible, columns, gap, device, sizing) : undefined;
+  const width = wireWidth(node, device, sizing);
+  const current = sizing?.id === node.id ? sizing : undefined;
+  const grow = current?.width === undefined ? settings.grow : 0;
+  const height = current?.height ?? settings.height;
+  const style: CSSProperties = { width, height, flexGrow: grow, gap, padding: settings.padding,
+    ...(grid ? { display: 'grid', gridTemplateColumns: grid.template } :
+      direction === 'row' || direction === 'column' ? { display: 'flex', flexDirection: direction } : {}),
+    ...(parent && parentDirection === 'row' ? wireRowSizing(node, parent, width, grow) : {}) };
+  const label = nodeTitle(node);
+  const blockFace = <WireBlockFace {...{ node, label, state }} interactive={!!interactive}
+    navigate={node.navigate && screenIds?.has(node.navigate) ? navigate : undefined} />;
+  const renderState = state !== 'default' && state !== 'disabled' && node.states?.includes(state);
+  let face: ReactNode = blockFace;
+  if (!renderState && (container || children.length)) face = <>
+    {nav && <WireNavigationChrome kind={nav} label={label} empty={!visible.length} />}
+    {children.map((child, index) => <WireNode key={child.id} node={child} parent={node}
+      next={children[index + 1]?.id} depth={depth + 1}
+      parentDirection={direction === 'grid' && columns === 1 ? 'column' : direction}
+      {...{ base, device, state, edit, navigate, interactive, screenIds, sizing, setSizing }} />)}
+  </>;
+  else if (!renderState && node.repeat && node.repeat.count > 1) face = <div className="wire-repeat" data-grid={node.repeat.mode === 'grid'}>
+    {Array.from({ length: node.repeat.count }, (_, index) => <div key={index}>{blockFace}</div>)}
   </div>;
-  const empty = children.every((child) => (child.responsive?.[device]?.hidden ?? child.hidden));
-  if (edit) return <EditableNode {...{ node, base, depth, parent, parentDirection, next, device, edit, style, label, empty }}>{face}</EditableNode>;
-  return <div className={parent ? 'wire-block' : 'wire-root'} style={style} data-type={node.type} data-block={node.id}>{face}</div>;
+  const frame = { className: parent ? 'wire-block' : 'wire-root', style, 'data-type': node.type, 'data-block': node.id,
+    'data-container': container, 'data-sized-height': height !== undefined && height !== 'auto', 'data-grid-widths': grid?.widths.join(',') };
+  if (edit) return <EditableNode {...{ node, base, depth, parent, parentDirection, next, edit, frame, label, setSizing }}
+    current={current} empty={!visible.length}>{face}</EditableNode>;
+  return <div {...frame}>{face}</div>;
 }
 
 function DropZone({ point, axis, disabled }: { point: DropPoint; axis?: 'x' | 'y'; disabled: boolean }) {
@@ -231,13 +246,29 @@ function DropZone({ point, axis, disabled }: { point: DropPoint; axis?: 'x' | 'y
   return <span ref={setNodeRef} className="wire-drop-zone" aria-hidden="true" data-drop-side={point.side} data-drop-axis={axis} data-over={isOver} />;
 }
 
-type ResizeGesture = { axis: 'width' | 'height'; base: string; origin: number; initial: number; maximum: number };
+const resizeHandles = [
+  { side: 'left', x: -1, y: 0 }, { side: 'right', x: 1, y: 0 }, { side: 'top', x: 0, y: -1 }, { side: 'bottom', x: 0, y: 1 },
+  { side: 'top left', x: -1, y: -1 }, { side: 'top right', x: 1, y: -1 },
+  { side: 'bottom left', x: -1, y: 1 }, { side: 'bottom right', x: 1, y: 1 },
+] as const;
+type ResizeGesture = {
+  handle: (typeof resizeHandles)[number]; pointerId: number; base: string;
+  x: number; y: number; width: number; height: number; widthScale: number; limit: number;
+};
 
-function EditableNode({ node, base, depth, parent, parentDirection, next, device, edit, style, label, empty, children }:
-  Omit<WireNodeProps, 'state' | 'edit'> & { edit: WireframeEdit; style: CSSProperties; label: string; empty: boolean; children: ReactNode }) {
+function EditableNode({ node, base, depth, parent, parentDirection, next, edit, frame, label, empty, current, setSizing, children }:
+  Pick<WireNodeProps, 'node' | 'base' | 'depth' | 'parent' | 'parentDirection' | 'next' | 'setSizing'> & {
+    edit: WireframeEdit; frame: { className: string; style: CSSProperties }; label: string; empty: boolean; current?: WireDimensions; children: ReactNode;
+  }) {
   const ref = useRef<HTMLDivElement>(null);
   const gesture = useRef<ResizeGesture | null>(null);
-  const [sizing, setSizing] = useState<{ axis: 'width' | 'height'; value: number; lockedWidth: boolean } | null>(null);
+  const readout = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (!readout.current || !ref.current) return;
+    const { width, height } = ref.current.getBoundingClientRect();
+    readout.current.textContent = [current?.width === undefined ? undefined : Math.round(width),
+      current?.height === undefined ? undefined : Math.round(height)].filter((value) => value !== undefined).join(' × ') + ' px';
+  }, [current]);
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, isDragging } = useDraggable({
     id: 'block:' + node.id, disabled: !parent || edit.disabled,
     data: { node, label, parent: parent?.id, next } satisfies LayoutDragItem,
@@ -247,70 +278,79 @@ function EditableNode({ node, base, depth, parent, parentDirection, next, device
     setNodeRef(element);
   }, [setNodeRef]);
   const selected = edit.selected === node.id;
-  const canResize = parent && selected && device === 'desktop' && !edit.disabled;
+  const canResize = parent && selected && !edit.disabled;
   const name = parent ? label : 'Screen';
   const point = { node: node.id, depth };
   const axis = parentDirection === 'row' || parentDirection === 'grid' ? 'x' : 'y';
 
-  function startResize(event: PointerEvent<HTMLButtonElement>, axis: ResizeGesture['axis']) {
-    if (event.button !== 0 || !ref.current?.parentElement) return;
+  function startResize(event: PointerEvent<HTMLButtonElement>, handle: ResizeGesture['handle']) {
+    if (event.button !== 0 || !event.isPrimary || !ref.current?.parentElement) return;
     event.preventDefault();
     event.stopPropagation();
-    const bounds = ref.current.getBoundingClientRect();
-    const parent = ref.current.parentElement;
-    const parentStyle = getComputedStyle(parent);
-    const innerWidth = parent.clientWidth - parseFloat(parentStyle.paddingLeft) - parseFloat(parentStyle.paddingRight);
-    // The renderer uses equal grid tracks, so each component is bounded by a single track.
-    const trackWidth = parentStyle.display === 'grid' ? parseFloat(parentStyle.gridTemplateColumns) : innerWidth;
-    gesture.current = { axis, base, origin: axis === 'width' ? event.clientX : event.clientY, initial: bounds[axis],
-      maximum: axis === 'width' ? Math.min(10_000, Math.max(trackWidth || innerWidth, bounds.width)) : 10_000 };
+    const { width, height } = ref.current.getBoundingClientRect();
+    const inlineWidth = ref.current.style.width;
+    // Keep a constrained preferred width moving in the same direction as its rendered width.
+    const widthScale = width && inlineWidth.endsWith('px') ? Math.max(1, parseFloat(inlineWidth) / width) : 1;
+    gesture.current = { handle, pointerId: event.pointerId, base, x: event.clientX, y: event.clientY, width, height,
+      widthScale, limit: wireResizeWidthLimit(ref.current, width) };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
-  function measuredSize(event: PointerEvent<HTMLButtonElement>, g: ResizeGesture) {
-    const coordinate = g.axis === 'width' ? event.clientX : event.clientY;
-    return Math.round(Math.min(g.maximum, Math.max(16, g.initial + coordinate - g.origin)));
+  function measurements(event: PointerEvent<HTMLButtonElement>, g: ResizeGesture): WireDimensions {
+    function dimension(initial: number, delta: number, limit: number) {
+      if (Math.abs(delta) < 2) return;
+      const value = Math.round(Math.min(limit, Math.max(Math.min(16, initial), initial + delta)));
+      if (value !== Math.round(initial)) return value;
+    }
+    const width = dimension(g.width, (event.clientX - g.x) * g.handle.x, g.limit);
+    return { width: width === undefined ? undefined : Math.min(10_000, Math.round(width * g.widthScale)),
+      height: dimension(g.height, (event.clientY - g.y) * g.handle.y, 10_000) };
+  }
+
+  function cancelResize(event: PointerEvent<HTMLButtonElement>) {
+    if (gesture.current?.pointerId !== event.pointerId) return;
+    gesture.current = null;
+    setSizing();
   }
 
   function endResize(event: PointerEvent<HTMLButtonElement>) {
     const g = gesture.current;
-    gesture.current = null;
-    setSizing(null);
-    if (!g || edit.disabled) return;
-    const value = measuredSize(event, g);
-    if (Math.abs(value - g.initial) >= 1) edit.resize(node.id, g.axis, value, g.base);
+    if (!g || event.pointerId !== g.pointerId) return;
+    cancelResize(event);
+    if (edit.disabled) return;
+    const dimensions = measurements(event, g);
+    if (dimensions.width !== undefined || dimensions.height !== undefined) edit.resize(node.id, dimensions, g.base);
   }
 
-  return <div ref={setRef} className={parent ? 'wire-block' : 'wire-root'}
-    style={sizing ? { ...style, [sizing.axis]: sizing.value, ...(sizing.lockedWidth ? { flexGrow: 0 } : {}) } : style}
-    data-type={node.type} data-block={node.id} data-selected={selected} data-editing="true" data-picked-up={isDragging}
+  return <div ref={setRef} {...frame}
+    data-selected={selected} data-editing="true" data-picked-up={isDragging}
     onMouseDown={parent && !edit.disabled ? (event) => {
       const hit = event.target as HTMLElement;
       if (hit.closest('[data-block]') === event.currentTarget && !hit.closest('button, input, textarea')) listeners?.onMouseDown?.(event);
     } : undefined}
     onClick={(event) => { event.stopPropagation(); edit.select(node.id); }}>
-    {parent?.type === 'container' && <DropZone disabled={edit.disabled} axis={axis}
+    {parent && layoutCanContain(parent) && <DropZone disabled={edit.disabled} axis={axis}
       point={{ ...point, parent: parent.id, before: node.id, side: 'before', label: 'Before ' + name }} />}
     {children}
-    {node.type === 'container' && <>
-      {empty && <div className="wire-empty-section"><strong>{parent ? label : 'Start with a block'}</strong><span>Drop a block here</span></div>}
+    {layoutCanContain(node) && <>
+      {empty && <div className="wire-empty-section">{node.type === 'container' && <strong>{parent ? label : 'Start with a block'}</strong>}<span>Drop a block here</span></div>}
       <DropZone disabled={edit.disabled} point={{ ...point, parent: node.id, side: 'inside', label: 'Inside ' + name }} />
     </>}
-    {parent?.type === 'container' && <DropZone disabled={edit.disabled} axis={axis}
+    {parent && layoutCanContain(parent) && <DropZone disabled={edit.disabled} axis={axis}
       point={{ ...point, parent: parent.id, before: next, side: 'after', label: 'After ' + name }} />}
     {parent && <Button {...attributes} {...listeners} ref={setActivatorNodeRef} id={layoutGripId(node.id)} type="button"
       variant="outline" size="icon-xs" className="wire-grip" aria-label={'Move ' + label} aria-pressed={selected} disabled={edit.disabled}
       title={'Drag ' + label} onClick={(event) => { event.stopPropagation(); edit.select(node.id); }}><GripVertical /></Button>}
-    {canResize && (['width', 'height'] as const).filter((axis) => node.responsive?.desktop?.[axis] === undefined
-      && (axis !== 'width' || !node.responsive?.desktop?.grow)).map((axis) =>
-      <Button key={axis} type="button" variant="outline" size="icon-xs" tabIndex={-1}
-        className="wire-resize" data-axis={axis} title={'Drag to resize ' + axis} aria-label={'Resize ' + label + ' ' + axis}
-        onPointerDown={(event) => startResize(event, axis)}
+    {canResize && resizeHandles.map((handle) =>
+      <Button key={handle.side} type="button" variant="outline" size="icon-xs" tabIndex={-1}
+        className="wire-resize" data-side={handle.side.replace(' ', '-')} title={'Resize from ' + handle.side}
+        aria-label={'Resize ' + label + ' from ' + handle.side} onClick={(event) => event.stopPropagation()}
+        onPointerDown={(event) => startResize(event, handle)}
         onPointerMove={(event) => {
           const g = gesture.current;
-          if (g) setSizing({ axis: g.axis, value: measuredSize(event, g), lockedWidth: g.axis === 'width' });
+          if (g?.pointerId === event.pointerId) setSizing({ id: node.id, ...measurements(event, g) });
         }}
-        onPointerUp={endResize} onLostPointerCapture={() => { gesture.current = null; setSizing(null); }} />)}
-    {sizing && <span className="wire-size-readout">{sizing.value} px</span>}
+        onPointerUp={endResize} onPointerCancel={cancelResize} onLostPointerCapture={cancelResize} />)}
+    {current && (current.width !== undefined || current.height !== undefined) && <span ref={readout} className="wire-size-readout" />}
   </div>;
 }

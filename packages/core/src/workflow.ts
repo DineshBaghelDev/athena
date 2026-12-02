@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { appendFrontmatterLinks, appendMarkdown, checkSchema, connectorPorts, diagramDiff, diagramNodeKinds, docId, documentLimit, documentMarkdown, editDiagramConnector, editDiagramNode, editFields, elementId, hashValue, makeMarkdown, nodeSides, readDiagram, readDocument, replaceDiagram, setDiagramModel, setDocumentMarkdown, setNodePositions, stages, type Diagram, type Source, type Task, type TaskStage, type Workspace } from './workspace.ts';
-import { applyLayoutModel, editLayoutBlock, layoutDiff, layoutEdit, layoutMarkdown, layoutNodes, layoutTemplates, makeLayout, readLayout,
+import { applyLayoutModel, editLayoutBlock, layoutCanContain, layoutDiff, layoutEdit, layoutMarkdown, layoutNodes, layoutTemplates, makeLayout, readLayout,
   replaceLayoutBlock, screenPlan, type LayoutDocument, type ScreenPlanTask } from './layout.ts';
 
 export const actorName = z.string().trim().min(1).max(80).regex(/^[^\p{C}]+$/u);
@@ -333,7 +333,7 @@ export function planAction(workspace: Workspace, input: unknown, actor: Actor, n
     if (change.operation === 'add' || change.operation === 'relocate') {
       const parent = change.operation === 'add' ? target : nodes.find(({ id }) => id === change.parent);
       requireThat(parent, 'not_found', 'That section could not be found.');
-      requireThat(parent.type === 'container', 'validation_failed', 'Insert blocks into a section.');
+      requireThat(layoutCanContain(parent), 'validation_failed', 'Insert blocks into a section or navigation block.');
       const after = change.operation === 'add' ? change.after : undefined;
       requireThat(!(change.before && after), 'validation_failed', 'Choose one insertion point.');
       const anchor = change.before ?? after;

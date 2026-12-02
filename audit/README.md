@@ -105,3 +105,13 @@ The test used a separate writable workspace. The default Northstar project was l
 | Sizing and responsive preview (M5-04) | Resized a card by both edges and observed its dimensions change. Reloading retained the saved dimensions, sibling order, and nesting. Phone preview stacked the row and hid editor controls. At 390 × 844, the editor fit the viewport and a touch drag nested a section in the grid. |
 | Persistence | The layout regression covers guarded insertion and reparenting, stable block IDs, subtree metadata, BOM, CRLF, surrounding prose, invalid and stale destinations, no-op moves, and clearing height. |
 | Build and tests | The production build and all 23 tests passed. The isolated Chromium interaction checks reported no console warnings or errors. The updated preview reopened the existing project with the same workspace revision and displayed its saved layout with the palette. |
+
+## 2026-12-02 — Layout sizing and block previews
+
+| Check | Result |
+| --- | --- |
+| Reported dashboard regression | An independent Chromium check on the previous build reproduced a three-card grid retaining its empty track after deletion and blocking width growth. The updated grid reclaimed the track, both surviving cards resized, successive constrained drags moved in the intended direction, and the rendered size indicator matched measured bounds. |
+| Canvas gestures and persistence | Edge and corner drags changed the relevant dimensions. After reload, the rendered bounds matched the saved layout. The tablet and phone dimension editor uses the selected viewport, and a cleared size override inherits the base. A shortened input kept its painted and hit-tested content inside its own block. |
+| Palette and preview | Sidebar nesting and desktop-to-phone stacking passed independent browser checks. The renderer provides distinct list, table, card, and image faces. Preview supported select changes, input typing, checkbox toggling, repeated control state, disabled states, and linked-screen navigation. |
+| Compatibility | An independent test opened older layout YAML with an existing navbar child, an empty sidebar, unsupported block types, unavailable links, and a mobile visibility override. Inserting a sidebar child preserved the unknown YAML field and comment. The existing project reopened in the production preview with the same saved workspace revision. |
+| Build and tests | `pnpm build` and all 24 tests passed. Core coverage includes navigation block containment, cycle rejection, and viewport size edits preserving other responsive fields. |

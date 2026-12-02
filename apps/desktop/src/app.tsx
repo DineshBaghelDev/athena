@@ -13,6 +13,7 @@ import { Explorer, StatusBar, Titlebar, type Screen } from '@/components/shell';
 import { TaskBoard } from '@/components/task-board';
 import { useWorkspace, workspaceApi } from '@/workspace';
 import type { Document, Proposal } from '../../../packages/core/src/workspace.ts';
+import type { LayoutViewport } from '../../../packages/core/src/layout.ts';
 import type { Action } from '../../../packages/core/src/workflow.ts';
 
 type DiagramVersion = 'current' | 'proposed' | 'before';
@@ -30,6 +31,7 @@ export function App() {
   const [layoutId, setLayoutId] = useState<string>();
   const [layoutBlock, setLayoutBlock] = useState<string>();
   const [layoutTab, setLayoutTab] = useState<'block' | 'work'>('block');
+  const [layoutPreviewDevice, setLayoutPreviewDevice] = useState<LayoutViewport>();
   const [blockDrafts, setBlockDrafts] = useState<Record<string, LayoutBlockDraft>>({});
   const [creatingLayout, setCreatingLayout] = useState<{ brief?: Document } | null>(null);
   const [proposalId, setProposalId] = useState<string>();
@@ -92,7 +94,7 @@ export function App() {
   const savedHistory = diagram ? histories[diagram.id] : undefined;
   const history = savedHistory?.hash === diagram?.hash ? savedHistory : undefined;
 
-  function navigate(next: Screen, id?: string) {
+  function navigate(next: Screen, id?: string, previewDevice?: LayoutViewport) {
     setScreen(next);
     dismissError();
     if (next === 'diagram') {
@@ -107,6 +109,7 @@ export function App() {
       if (id) setLayoutId(id);
       setLayoutBlock(undefined);
       setLayoutTab('block');
+      setLayoutPreviewDevice(previewDevice);
       setInspector(false);
       setProposalId(undefined);
     }
@@ -241,7 +244,7 @@ export function App() {
             {screen === 'layout' && (layoutReview ? <LayoutReview key={layoutReview.id} proposal={layoutReview} busy={busy}
               onApprove={() => void approve()} onRequest={() => { dismissError(); setRequest(layoutReview); }} onClose={() => setInspector(false)}
               onOpenWorkPlan={() => { navigate('layout', layoutReview.screen?.target.id); setLayoutTab('work'); }} /> :
-              <LayoutSurface workspace={workspace} layout={layout} block={layoutBlock} initialTab={layoutTab} save={apply} saving={busy} error={actionError}
+              <LayoutSurface workspace={workspace} layout={layout} block={layoutBlock} initialTab={layoutTab} previewDevice={layoutPreviewDevice} save={apply} saving={busy} error={actionError}
                 blockDrafts={blockDrafts} onDraft={(keys, draft) => setBlockDrafts((all) => {
                   const next = { ...all };
                   for (const key of keys) {
@@ -250,7 +253,7 @@ export function App() {
                   }
                   return next;
                 })}
-                onCreate={() => setCreatingLayout({})} onDoc={(id) => navigate('notes', id)} onScreen={(id) => navigate('layout', id)}
+                onCreate={() => setCreatingLayout({})} onDoc={(id) => navigate('notes', id)} onScreen={(id, device) => navigate('layout', id, device)}
                 onTask={(id) => navigate('board', id)} onConnect={() => setConnect(true)} />)}
           </main>
           {showReview && proposal && <ProposalInspector proposal={proposal} linked={linked} selected={selected}

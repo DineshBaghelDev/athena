@@ -17,6 +17,7 @@ Updated: 2026-12-02
 - The local workspace can create, edit, and preview Markdown briefs. A brief can open a linked screen with an editable nested layout and desktop, tablet, and phone previews.
 - A screen or selected block can draft tasks. A connected agent can propose a screen layout and dependent tasks together, with a visual comparison and explicit approval before the changes are applied. The user queues the drafts, and required run checks plus human verification unlock downstream work. This covers parts of M2-05, M2-07, M4-01, M4-04, and M5-01 through M5-08.
 - Layout editing now supports placing block, row, and grid presets from a palette, dragging blocks between sections, and resizing selected blocks on the desktop canvas. These cover the placement and reordering portion of M5-03 and the direct sizing portion of M5-04.
+- Edge and corner resizing now works across desktop, tablet, and phone projections. Grids reclaim empty columns, navigation blocks can contain editable children, and explicit Preview supports sample form interactions and linked-screen navigation.
 - Projects can be created and opened in the local app. The connection dialog copies the project-specific Codex command and MCP configuration.
 
 ## Active
@@ -32,7 +33,7 @@ Updated: 2026-12-02
 - The spec is a pre-implementation draft. Spikes S1–S4 may change parts of it (serialisation, layout persistence, locking, sidecar packaging).
 - Full performance budgets remain unmeasured. The audit log records a local measurement of unchanged workspace polling.
 - The local app uses the Node adapter. Each review applies changes to one existing diagram or screen. It refuses a stale base and requires re-review. Native integration and the Rust conformance suite remain open.
-- The current layout editor provides structured blocks and review-width previews. Section split, wrap and unwrap, proportional resize, per-device override editing, HTML/CSS export, and review threads are still planned.
+- The current layout editor provides structured blocks and review-width previews. Section split, wrap and unwrap, proportional resize, per-device arrangement editing, HTML/CSS export, and review threads are still planned.
 
 ## Next action
 
