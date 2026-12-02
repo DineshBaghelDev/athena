@@ -96,6 +96,53 @@ test('task generation is repeatable without duplicating already planned layout b
   assert.throws(() => apply({ type: 'edit-layout', target, base: layout.hash, change: { operation: 'remove', node: 'dashboard' } }, 'remove'), /linked to a task/);
 });
 
+test('layout placement preserves subtrees and rejects invalid or stale destinations', () => {
+  const path = 'layouts/layout-composer.md';
+  const text = '\uFEFF' + makeMarkdown({ schema: 1, id: 'layout-composer', type: 'layout', title: 'Compose' }, [
+    'Opening notes.', '', '```athena-layout', 'version: 1', 'root:', '  id: root', '  type: container', '  children:',
+    '    - id: controls', '      type: container', '      label: Controls # shared actions', '      children:',
+    '        - id: submit', '          type: button', '          label: Save # preserve me', '          custom_extension: preserved',
+    '    - {id: details, type: container, label: Details}', '```', '', 'Closing notes.',
+  ].join('\n')).replace(/\n/g, '\r\n');
+  const { current, apply } = project([{ path, text, hash: digest(text) }]);
+  const layout = () => current().layouts[0];
+  const edit = (change: unknown, nonce = 'edit', base = layout().hash) =>
+    apply({ type: 'edit-layout', target: layout().id, base, change }, nonce);
+  const move = { operation: 'relocate', node: 'controls', parent: 'details' } as const;
+
+  assert.throws(() => edit({ ...move, parent: 'controls' }), /itself/);
+  assert.throws(() => edit({ ...move, parent: 'submit' }), /into a section/);
+  assert.throws(() => edit({ ...move, before: 'submit' }), /insertion point moved/);
+  assert.throws(() => edit({ ...move, node: 'root' }), /itself|stays in place/);
+  assert.equal(layout().text, text);
+
+  const base = layout().hash;
+  edit(move);
+  assert.throws(() => edit(move, 'stale', base), /changed/);
+  const moved = layout();
+  assert.deepEqual([...layoutNodes(moved.model.root)].map(({ id }) => id), ['root', 'details', 'controls', 'submit']);
+  assert.equal(moved.text.charCodeAt(0), 0xFEFF);
+  assert.equal(moved.text.replaceAll('\r\n', '').includes('\n'), false);
+  assert.match(moved.text, /Opening notes\.\r\n\r\n```athena-layout/);
+  assert.match(moved.text, /Controls,? # shared actions[\s\S]*Save,? # preserve me\r\n\s+custom_extension: preserved/);
+  assert.match(moved.text, /```\r\n\r\nClosing notes\./);
+  assert.throws(() => edit({ ...move, node: 'details', parent: 'controls' }), /descendants/);
+
+  edit({ operation: 'add', parent: 'controls', before: 'submit', kind: 'input' }, 'email');
+  edit({ operation: 'relocate', node: 'submit', parent: 'controls', before: 'block-email' });
+  assert.deepEqual([...layoutNodes(layout().model.root)].map(({ id }) => id), ['root', 'details', 'controls', 'submit', 'block-email']);
+  const beforeNoop = layout().text;
+  edit({ operation: 'relocate', node: 'submit', parent: 'controls', before: 'block-email' });
+  assert.equal(layout().text, beforeNoop);
+
+  edit({ operation: 'update', node: 'submit', fields: { width: 142, height: 50 } });
+  const resized = [...layoutNodes(layout().model.root)].find(({ id }) => id === 'submit');
+  assert.equal(resized?.width, 142);
+  assert.equal(resized?.height, 50);
+  edit({ operation: 'update', node: 'submit', fields: {}, clear: ['height'] });
+  assert.equal([...layoutNodes(layout().model.root)].find(({ id }) => id === 'submit')?.height, undefined);
+});
+
 test('screen proposal approval preserves surrounding Markdown and retained node comments', () => {
   const path = 'layouts/layout-notes.md';
   const text = '\uFEFF' + makeMarkdown({ schema: 1, id: 'layout-notes', type: 'layout', title: 'Notes' }, [

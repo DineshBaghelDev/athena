@@ -329,11 +329,19 @@ export function planAction(workspace: Workspace, input: unknown, actor: Actor, n
     const nodeId = change.operation === 'add' ? change.parent : change.node;
     const target = nodes.find(({ id }) => id === nodeId);
     requireThat(target, 'not_found', 'That layout block could not be found.');
-    if (change.operation === 'add') {
-      requireThat(target.type === 'container', 'validation_failed', 'Insert blocks into a section.');
-      requireThat(!change.after || target.children?.some(({ id }) => id === change.after), 'stale_base', 'That insertion point moved.');
+    if (change.operation === 'remove' || change.operation === 'move' || change.operation === 'relocate') requireThat(target !== layout.model.root, 'validation_failed', 'The screen frame stays in place.');
+    if (change.operation === 'add' || change.operation === 'relocate') {
+      const parent = change.operation === 'add' ? target : nodes.find(({ id }) => id === change.parent);
+      requireThat(parent, 'not_found', 'That section could not be found.');
+      requireThat(parent.type === 'container', 'validation_failed', 'Insert blocks into a section.');
+      const after = change.operation === 'add' ? change.after : undefined;
+      requireThat(!(change.before && after), 'validation_failed', 'Choose one insertion point.');
+      const anchor = change.before ?? after;
+      requireThat(!anchor || parent.children?.some(({ id }) => id === anchor), 'stale_base', 'That insertion point moved.');
+      if (change.operation === 'add') requireThat(!change.direction || change.kind === 'container', 'validation_failed', 'Only sections have an arrangement.');
+      if (change.operation === 'relocate') requireThat(![...layoutNodes(target)].some(({ id }) => id === parent.id),
+        'validation_failed', 'A section cannot move into itself or one of its descendants.');
     }
-    if (change.operation === 'remove' || change.operation === 'move') requireThat(target !== layout.model.root, 'validation_failed', 'The screen frame stays in place.');
     if (change.operation === 'remove') {
       const refs = new Set([...layoutNodes(target)].map(({ id }) => layout.id + '#' + id));
       requireThat(!linkedTasks.some((task) => task.links.some((link) => refs.has(link))), 'validation_failed', 'This block or one of its children is linked to a task.');

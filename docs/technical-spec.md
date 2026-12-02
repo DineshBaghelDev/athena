@@ -165,7 +165,9 @@ root:
 - **Component types:** the PRD §8.1 list. Unknown types render as a labelled box with a warning, never as an error.
 - **Mapping to CSS:** `direction: row|column` → flex. `grid` → CSS grid with `columns`. `gap`/`padding` → px. `grow`/`shrink` → flex. This mapping is shared by the renderer and the HTML/CSS export.
 
-The current local editor writes `label`, `placeholder`, `note`, `navigate`, `direction`, `columns`, `gap`, `padding`, `width`, `repeat.count`, and `states`. The renderer also reads `height`, `grow`, `hidden`, `repeat.mode` and viewport overrides. The remaining sizing, alignment, and export features are part of the wider 1.0 design. A screen links its brief with a `doc` ID in frontmatter `links`.
+The current local editor writes `label`, `placeholder`, `note`, `navigate`, `direction`, `columns`, `gap`, `padding`, `width`, `height`, `repeat.count`, and `states`. Desktop resize handles write pixel dimensions and clear positive base `grow` when resizing width. The renderer also reads `grow`, `hidden`, `repeat.mode` and viewport overrides. The remaining sizing, alignment, and export features are part of the wider 1.0 design. A screen links its brief with a `doc` ID in frontmatter `links`.
+
+Canvas drops save a single hash-guarded edit. A drop identifies a section and optionally a child to insert before. With no anchor, the block goes at the end of the section. Moving a block carries its ID, children, and YAML metadata. The screen frame stays in place, and a section cannot move into its own subtree.
 
 ### 4.3 Data model (`athena-model`, P1) and sequence (`athena-sequence`, P1)
 ```yaml

@@ -96,3 +96,12 @@ The test used a separate writable workspace. The default Northstar project was l
 | Project and mobile behavior | At 390 × 844 the compact navigation returned from the board to Diagrams, and task details used the document flow. Created a project in a separate temporary folder from the project switcher. The new project started with an empty diagram and board and contained none of the earlier project’s documents or layouts. Switched back and reopened the original layout. No browser warnings or errors were reported by the final isolated check. |
 | Independent review | Separate reviewers checked interaction, persistence and the agent contract. Follow-up changes addressed missing mobile diagram navigation, board details obscuring keyboard focus, canonical project sessions, layout draft handling, context budgets and dependency outcomes, and scope-overlap warnings. Remaining native and editor work is recorded in `docs/progress.md`. |
 | Tests and build | `pnpm build` and all 22 tests passed. The design detector returned no findings. The active local project reopened on port 5175 with the identical workspace revision and the new agent-connection endpoint. |
+
+## 2026-12-02 — Direct layout editing
+
+| Check | Result |
+| --- | --- |
+| Canvas placement (M5-03) | At 1440 × 900 in Chromium, dragged a row and grid from the palette, inserted a heading before the row, and placed blocks side by side. Moved a card into the grid and moved the grid with its child using the keyboard. Escape canceled a second move and focus returned to the grip. |
+| Sizing and responsive preview (M5-04) | Resized a card by both edges and observed its dimensions change. Reloading retained the saved dimensions, sibling order, and nesting. Phone preview stacked the row and hid editor controls. At 390 × 844, the editor fit the viewport and a touch drag nested a section in the grid. |
+| Persistence | The layout regression covers guarded insertion and reparenting, stable block IDs, subtree metadata, BOM, CRLF, surrounding prose, invalid and stale destinations, no-op moves, and clearing height. |
+| Build and tests | The production build and all 23 tests passed. The isolated Chromium interaction checks reported no console warnings or errors. The updated preview reopened the existing project with the same workspace revision and displayed its saved layout with the palette. |

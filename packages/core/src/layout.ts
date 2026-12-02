@@ -150,13 +150,16 @@ export function replaceLayoutBlock(text: string, proposed: string) {
 }
 
 export const layoutEdit = z.discriminatedUnion('operation', [
-  z.object({ operation: z.literal('add'), parent: elementId, after: elementId.optional(), kind: z.enum(layoutKinds) }),
+  z.object({ operation: z.literal('add'), parent: elementId, before: elementId.optional(), after: elementId.optional(),
+    kind: z.enum(layoutKinds), direction: z.enum(layoutDirections).optional() }),
   z.object({ operation: z.literal('update'), node: elementId, fields: layoutFields,
-    clear: z.array(z.enum(['width', 'gap', 'padding'])).max(3).optional() }),
+    clear: z.array(z.enum(['width', 'height', 'gap', 'padding'])).max(4).optional() }),
   z.object({ operation: z.literal('move'), node: elementId, by: z.union([z.literal(-1), z.literal(1)]) }),
+  z.object({ operation: z.literal('relocate'), node: elementId, parent: elementId, before: elementId.optional() }),
   z.object({ operation: z.literal('remove'), node: elementId }),
 ]);
 export type LayoutEdit = z.infer<typeof layoutEdit>;
+export type LayoutBlockInput = Pick<Extract<LayoutEdit, { operation: 'add' }>, 'kind' | 'direction'>;
 
 export function layoutBlockPath(node: LayoutNode, id: string, path: (string | number)[] = ['root']): (string | number)[] | undefined {
   if (node.id === id) return path;
@@ -166,10 +169,13 @@ export function layoutBlockPath(node: LayoutNode, id: string, path: (string | nu
   }
 }
 
-export function layoutNewBlock(id: string, type: LayoutKind): LayoutNode {
+export function layoutNewBlock(id: string, type: LayoutKind, direction: NonNullable<LayoutFields['direction']> = 'column'): LayoutNode {
   const labels: Record<LayoutKind, string> = { container: 'Section', navbar: 'Navigation', sidebar: 'Sidebar', heading: 'Heading', text: 'Text',
     button: 'Button', input: 'Text input', select: 'Select an option', checkbox: 'Checkbox', card: 'Card', list: 'List', table: 'Table', image: 'Image', divider: '' };
-  return { id, type, label: labels[type], ...(type === 'container' ? { direction: 'column', gap: 12, padding: 12, children: [] } : {}) };
+  return { id, type, label: labels[type], ...(type === 'container' ? {
+    direction, label: direction === 'row' ? 'Row' : direction === 'grid' ? 'Grid' : labels.container,
+    gap: 12, padding: 12, children: [],
+  } : {}) };
 }
 
 export function editLayoutBlock(text: string, model: LayoutModel, change: LayoutEdit, id: string) {
@@ -178,15 +184,27 @@ export function editLayoutBlock(text: string, model: LayoutModel, change: Layout
   const nodeId = change.operation === 'add' ? change.parent : change.node;
   const path = layoutBlockPath(model.root, nodeId);
   if (!path) throw new Error('The layout block no longer exists.');
-  if (change.operation === 'add') {
-    const childrenPath = [...path, 'children'];
-    const sequence = yaml.getIn(childrenPath, true);
-    const node = layoutNewBlock(id, change.kind);
-    if (isSeq(sequence)) {
-      const index = change.after ? (layoutBlockPath(model.root, change.after)?.at(-1) as number | undefined) : undefined;
-      if (index === undefined) sequence.add(yaml.createNode(node));
-      else sequence.items.splice(index + 1, 0, yaml.createNode(node));
-    } else yaml.setIn(childrenPath, [node]);
+  if (change.operation === 'add' || change.operation === 'relocate') {
+    const destination = change.operation === 'add' ? path : layoutBlockPath(model.root, change.parent)!;
+    const parent = yaml.getIn(destination, true);
+    if (!isMap(parent)) throw new Error('The destination section no longer exists.');
+    const existing: unknown = parent.get('children', true);
+    const sequence = isSeq(existing) ? existing : undefined;
+    const anchor = change.before ?? (change.operation === 'add' ? change.after : undefined);
+    const anchorIndex = anchor ? Number(layoutBlockPath(model.root, anchor)?.at(-1)) : undefined;
+    let index = anchorIndex === undefined ? (sequence?.items.length ?? 0) : anchorIndex + (change.before ? 0 : 1);
+    let node;
+    if (change.operation === 'add') node = yaml.createNode(layoutNewBlock(id, change.kind, change.direction));
+    else {
+      const from = yaml.getIn(path.slice(0, -1), true);
+      const oldIndex = Number(path.at(-1));
+      if (!isSeq(from)) throw new Error('The layout block cannot be moved.');
+      if (from === sequence && oldIndex < index) index--;
+      if (from === sequence && oldIndex === index) return text;
+      [node] = from.items.splice(oldIndex, 1);
+    }
+    if (sequence) sequence.items.splice(index, 0, node);
+    else parent.set('children', yaml.createNode([node]));
   } else if (change.operation === 'update') {
     for (const key of change.clear ?? []) yaml.deleteIn([...path, key]);
     for (const [key, value] of Object.entries(change.fields)) {

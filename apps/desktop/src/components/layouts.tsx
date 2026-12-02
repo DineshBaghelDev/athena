@@ -1,5 +1,5 @@
-import { useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
-import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, CirclePlus, Clipboard, Eye, Files, LayoutPanelTop, Link2, Monitor, PanelsTopLeft, Pencil, Plus, Smartphone, Tablet, Trash2 } from 'lucide-react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, CirclePlus, Clipboard, Eye, Files, Link2, Monitor, PanelsTopLeft, Pencil, Plus, Smartphone, Tablet, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -7,18 +7,15 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioG
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { layoutDiff, layoutDirections, layoutKinds, layoutNodes, layoutTemplates, type LayoutDocument, type LayoutFields, type LayoutKind, type LayoutNode, type LayoutViewport } from '../../../../packages/core/src/layout.ts';
+import { BlockPalette, LayoutDragContext, Wireframe, blockKinds, layoutGripId, nodeTitle, type LayoutDragItem, type Placement } from './layout-canvas';
+import { layoutDiff, layoutDirections, layoutKinds, layoutNodes, layoutTemplates, type LayoutBlockInput, type LayoutDocument, type LayoutFields, type LayoutKind, type LayoutNode, type LayoutViewport } from '../../../../packages/core/src/layout.ts';
 import { stageLabels, type Document, type Proposal, type Workspace } from '../../../../packages/core/src/workspace.ts';
 import type { Action } from '../../../../packages/core/src/workflow.ts';
 
 type Write = (action: Action) => Promise<string | null>;
-const kindNames: Record<LayoutKind, string> = { container: 'Section', navbar: 'Navigation', sidebar: 'Sidebar', heading: 'Heading', text: 'Text',
-  button: 'Button', input: 'Input', select: 'Select', checkbox: 'Checkbox', card: 'Card', list: 'List', table: 'Table', image: 'Image', divider: 'Divider' };
 const templates = { blank: 'Blank', dashboard: 'Dashboard', form: 'Form', 'list-detail': 'List and detail' } as const;
 const devices = { desktop: Monitor, tablet: Tablet, mobile: Smartphone };
-const deviceWidths: Record<LayoutViewport, number> = { desktop: 1120, tablet: 834, mobile: 390 };
 const availableStates = ['default', 'loading', 'empty', 'error', 'disabled'];
-const nodeTitle = (node: LayoutNode) => node.label || kindNames[node.type as LayoutKind] || node.type;
 const docsIn = (workspace: Workspace) => workspace.documents.filter(({ type }) => type === 'doc');
 
 export function NewLayout({ brief, onSave, onClose, saving }: { brief?: Document; onSave: Write; onClose: () => void; saving: boolean }) {
@@ -64,57 +61,23 @@ function ScreenSettings({ workspace, layout, save, close, saving }: { workspace:
   </DialogContent></Dialog>;
 }
 
-function AddBlock({ add, disabled, compact = false }: { add: (type: LayoutKind) => void; disabled: boolean; compact?: boolean }) {
-  return <DropdownMenu><DropdownMenuTrigger asChild><Button type="button" size={compact ? 'icon-sm' : 'sm'} variant="outline" disabled={disabled} aria-label="Add block"><Plus />{!compact && 'Add block'}</Button></DropdownMenuTrigger>
-    <DropdownMenuContent align="start" className="layout-block-menu">{layoutKinds.map((type) => <DropdownMenuItem key={type} onSelect={() => add(type)}>{kindNames[type]}</DropdownMenuItem>)}</DropdownMenuContent>
+function AddBlock({ add, disabled }: { add: (type: LayoutKind) => void; disabled: boolean }) {
+  return <DropdownMenu><DropdownMenuTrigger asChild><Button type="button" size="sm" variant="outline" disabled={disabled}><Plus />Add block</Button></DropdownMenuTrigger>
+    <DropdownMenuContent align="start" className="layout-block-menu">{layoutKinds.map((type) => <DropdownMenuItem key={type} onSelect={() => add(type)}>{blockKinds[type].label}</DropdownMenuItem>)}</DropdownMenuContent>
   </DropdownMenu>;
 }
 
-function Wireframe({ layout, device, state, selected, editing, select, navigate }: { layout: LayoutDocument; device: LayoutViewport; state: string;
-  selected?: string; editing: boolean; select?: (node: string) => void; navigate?: (id: string) => void }) {
-  function render(node: LayoutNode, root = false): ReactNode {
-    const settings = { ...node, ...node.responsive?.[device] };
-    if (settings.hidden) return null;
-    const direction = device === 'mobile' && !node.responsive?.mobile?.direction && settings.direction === 'row' ? 'column' : settings.direction;
-    const columns = node.responsive?.[device]?.columns ?? (device === 'mobile' ? 1 : device === 'tablet' ? Math.min(settings.columns ?? 2, 2) : settings.columns ?? 3);
-    const style: CSSProperties = { width: device === 'mobile' && typeof settings.width !== 'number' ? undefined : settings.width,
-      height: settings.height, flexGrow: settings.grow, gap: settings.gap, padding: settings.padding,
-      ...(direction === 'grid' ? { display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } : direction ? { display: 'flex', flexDirection: direction } : {}) };
-    const label = nodeTitle(node);
-    const action = !editing && node.navigate && navigate ? <Button size="sm" disabled={state === 'disabled' && !!node.states?.includes('disabled')}
-      type="button" onClick={() => navigate(node.navigate!)}>{label}<ArrowRight /></Button> : <span className="wire-button">{label}</span>;
-    let face: ReactNode;
-    if (node.states?.includes(state) && state !== 'default' && state !== 'disabled') face = <div className="wire-state">{state === 'empty' ? 'Nothing here yet' : state === 'loading' ? 'Loading…' : 'Could not load'}</div>;
-    else if (node.type === 'container' || node.children?.length) face = node.children?.map((child) => render(child));
-    else if (node.type === 'button') face = action;
-    else if (node.type === 'heading') face = <strong className="wire-heading">{label}</strong>;
-    else if (node.type === 'input' || node.type === 'select') face = <label className="wire-input"><span>{label}</span><Input tabIndex={-1} readOnly placeholder={node.placeholder ?? (node.type === 'select' ? 'Select…' : '')} /></label>;
-    else if (node.type === 'checkbox') face = <span className="wire-check"><i />{label}</span>;
-    else if (node.type === 'divider') face = <hr />;
-    else if (['card', 'table', 'list', 'image'].includes(node.type)) face = <div className="wire-structured"><strong>{label}</strong>{(node.type === 'list' || node.type === 'table') && <span><i /><i /><i /></span>}</div>;
-    else face = <span>{label}</span>;
-    if (node.repeat && node.repeat.count > 1 && !node.children?.length) face = <div className="wire-repeat" data-grid={node.repeat.mode === 'grid'}>
-      {Array.from({ length: node.repeat.count }, (_, index) => <span key={index}>{face}</span>)}
-    </div>;
-    return <div key={node.id} className={root ? 'wire-root' : 'wire-block'} style={style} data-type={node.type} data-block={node.id}
-      data-selected={editing && selected === node.id} data-editing={editing && !root}
-      onClick={editing && !root ? (event) => { event.stopPropagation(); select?.(node.id); } : undefined}>
-      {face}{editing && !root && node.type === 'container' && !node.children?.length && <span className="wire-empty-section">{label}</span>}
-    </div>;
-  }
-  const size = layout.model.viewports?.[device]?.split('x', 1)[0];
-  return <div className="wireframe" data-device={device} style={{ maxWidth: size ? Number(size) : deviceWidths[device] }}>{render(layout.model.root, true)}</div>;
-}
-
 type BlockForm = { label: string; note: string; navigate: string; direction: string; columns: number; gap: string; padding: string;
-  width: string; placeholder: string; states: string[]; repeat: number };
+  width: string; height: string; placeholder: string; states: string[]; repeat: number };
 export type LayoutBlockDraft = { initial: BlockForm; values: BlockForm };
 
 function blockForm(node: LayoutNode): BlockForm {
   return { label: node.label ?? '', note: node.note ?? '', navigate: node.navigate ?? '',
     direction: node.direction ?? 'column', columns: node.columns ?? 3, gap: String(node.gap ?? ''), padding: String(node.padding ?? ''),
-    width: String(node.width ?? ''), placeholder: node.placeholder ?? '', states: node.states ?? [], repeat: node.repeat?.count ?? 1 };
+    width: String(node.width ?? ''), height: String(node.height ?? ''), placeholder: node.placeholder ?? '', states: node.states ?? [], repeat: node.repeat?.count ?? 1 };
 }
+
+const layoutSize = (raw: string) => /^\d+(?:\.\d+)?$/.test(raw) ? Number(raw) : raw || undefined;
 
 function editedFields(initial: BlockForm, values: BlockForm) {
   return (Object.keys(values) as (keyof BlockForm)[]).filter((key) => JSON.stringify(initial[key]) !== JSON.stringify(values[key]));
@@ -135,12 +98,12 @@ function BlockDetails({ node, layout, workspace, save, saving, autofocus, draft,
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!edited.length || stale || saving) return;
-    const { label, note, navigate, direction, columns, gap, padding, width, placeholder, states, repeat } = values;
+    const { label, note, navigate, direction, columns, gap, padding, width, height, placeholder, states, repeat } = values;
     const formFields: LayoutFields = { label, note, navigate, placeholder, states, repeat: { count: repeat, mode: node.repeat?.mode },
-      width: width.trim() ? /^\d+(?:\.\d+)?$/.test(width.trim()) ? Number(width) : width.trim() : undefined,
+      width: layoutSize(width.trim()), height: layoutSize(height.trim()),
       direction: direction as LayoutFields['direction'], columns, gap: gap ? Number(gap) : undefined, padding: padding ? Number(padding) : undefined };
     const fields = Object.fromEntries(edited.map((key) => [key, formFields[key]]));
-    const clear = (['width', 'gap', 'padding'] as const).filter((key) => edited.includes(key) && formFields[key] === undefined);
+    const clear = (['width', 'height', 'gap', 'padding'] as const).filter((key) => edited.includes(key) && formFields[key] === undefined);
     if (await save({ type: 'edit-layout', target: layout.id, base: layout.hash, change: { operation: 'update', node: node.id, fields, clear } })) onDraft();
   }
   return <form className="layout-form block-properties" onSubmit={(event) => void submit(event)}>
@@ -155,8 +118,12 @@ function BlockDetails({ node, layout, workspace, save, saving, autofocus, draft,
       <div className="layout-field-row"><label className="field-label">Gap<Input type="number" min={0} max={200} value={values.gap} placeholder="Default" onChange={(e) => update('gap', e.target.value)} /></label>
         <label className="field-label">Padding<Input type="number" min={0} max={200} value={values.padding} placeholder="Default" onChange={(e) => update('padding', e.target.value)} /></label></div>
     </>}
-    {node.id !== layout.model.root.id && <div className="layout-field-row"><label className="field-label">Width<Input value={values.width} placeholder="Auto" pattern="auto|[0-9]+(?:\.[0-9]+)?%?" onChange={(e) => update('width', e.target.value)} /></label>
-      {!container && <label className="field-label">Repeat<Input type="number" min={1} max={30} value={values.repeat} onChange={(e) => update('repeat', Number(e.target.value))} /></label>}</div>}
+    {node.id !== layout.model.root.id && <div className="layout-field-row">
+      {(['width', 'height'] as const).map((axis) => <label key={axis} className="field-label layout-size-field">{axis === 'width' ? 'Width' : 'Height'}
+        <Input value={values[axis]} placeholder="Auto" pattern="auto|[0-9]+(?:\.[0-9]+)?%?" onChange={(event) => update(axis, event.target.value)} />
+      </label>)}
+    </div>}
+    {!container && <label className="field-label">Repeat<Input type="number" min={1} max={30} value={values.repeat} onChange={(event) => update('repeat', Number(event.target.value))} /></label>}
     {node.type === 'button' && <Choice label="Opens screen" value={values.navigate} onChange={(value) => update('navigate', value)} options={[[ '', 'No destination' ],
       ...workspace.layouts.filter(({ id }) => id !== layout.id).map(({ id, title }) => [id, title] as const)]} />}
     <label className="field-label">Implementation notes<Textarea value={values.note} maxLength={6000} placeholder="Describe what should happen" onChange={(e) => update('note', e.target.value)} /></label>
@@ -194,6 +161,10 @@ function LayoutEditor({ workspace, layout, block, initialTab, onCreate, onDoc, o
   const [handoff, setHandoff] = useState(false);
   const [copied, setCopied] = useState('');
   const [focusBlock, setFocusBlock] = useState<string | null>(null);
+  const [focusGrip, setFocusGrip] = useState<{ id: string } | null>(null);
+  useEffect(() => {
+    if (focusGrip) document.getElementById(layoutGripId(focusGrip.id))?.focus({ preventScroll: true });
+  }, [focusGrip]);
   function selectBlock(id: string) { select(id); setTab('block'); }
   const nodes = [...layoutNodes(root)];
   const active = nodes.find(({ id }) => id === selected) ?? root;
@@ -210,11 +181,24 @@ function LayoutEditor({ workspace, layout, block, initialTab, onCreate, onDoc, o
   const planningPrompt = `Plan the ${layout.title} screen in Athena. Use read_layout with id ${layout.id}.` +
     (brief ? ` Read the linked brief with read_document and id ${brief.id}.` : ' Ask a concise question if a missing decision would change the design.') +
     ' Propose the wireframe and small implementation tasks with create_plan using the layout hash. Attach each task to block IDs, record dependencies, and give each task observable acceptance checks. Include relevant mobile and loading, empty, and error behavior. Wait for human approval before starting implementation.';
-  const change = (patch: Extract<Action, { type: 'edit-layout' }>['change']) => save({ type: 'edit-layout', target: layout.id, base: layout.hash, change: patch });
-  async function add(kind: LayoutKind) {
-    const holder = active.type === 'container' ? active : parent ?? root;
-    const added = await change({ operation: 'add', parent: holder.id, after: holder === active ? undefined : active.id, kind });
-    if (added) { select(added); setTab('block'); setFocusBlock(added); }
+  const change = (patch: Extract<Action, { type: 'edit-layout' }>['change'], base = layout.hash) => save({ type: 'edit-layout', target: layout.id, base, change: patch });
+  async function add(block: LayoutBlockInput) {
+    const holder = active.type === 'container' ? active : parent?.type === 'container' ? parent : root;
+    const added = await change({ operation: 'add', parent: holder.id, after: holder === parent ? active.id : undefined, ...block });
+    if (added) { selectBlock(added); setFocusBlock(added); }
+  }
+  async function place(item: LayoutDragItem, target: Placement, base: string, keyboard: boolean) {
+    const saved = await change('kind' in item ? { operation: 'add', kind: item.kind, direction: item.direction, ...target }
+      : { operation: 'relocate', node: item.node.id, ...target }, base);
+    if (saved) {
+      selectBlock(saved);
+      setFocusBlock(null);
+      if (keyboard) setFocusGrip({ id: saved });
+    }
+  }
+  function resize(id: string, axis: 'width' | 'height', value: number, base: string) {
+    const node = nodes.find((entry) => entry.id === id);
+    void change({ operation: 'update', node: id, fields: { [axis]: value, ...(axis === 'width' && node?.grow ? { grow: 0 } : {}) } }, base);
   }
   async function plan() {
     if (await save({ type: 'plan-layout', target: layout.id, base: layout.hash, node: active.id })) setTab('work');
@@ -233,7 +217,7 @@ function LayoutEditor({ workspace, layout, block, initialTab, onCreate, onDoc, o
         <Button variant="outline" size="sm" onClick={onCreate}><Plus />New layout</Button></div>
     </header>
     <div className="layout-toolbar">
-      {!preview && <><AddBlock add={(kind) => void add(kind)} disabled={saving} />
+      {!preview && <><AddBlock add={(kind) => void add({ kind })} disabled={saving} />
         <Button variant="ghost" size="icon-sm" aria-label="Outline" aria-pressed={showOutline} onClick={() => setShowOutline((open) => !open)}><Files /></Button></>}
       <ToggleGroup type="single" size="sm" variant="outline" value={device} aria-label="Preview device" onValueChange={(value) => { if (value) setDevice(value as LayoutViewport); }}>
         {Object.entries(devices).map(([key, Icon]) => <ToggleGroupItem key={key} value={key} aria-label={key + ' viewport'} title={key}><Icon /></ToggleGroupItem>)}
@@ -243,13 +227,15 @@ function LayoutEditor({ workspace, layout, block, initialTab, onCreate, onDoc, o
         onClick={() => { if (unplanned.length) void plan(); else setTab('work'); }}>{unplanned.length ? 'Plan tasks' : 'Work plan'}</Button>}
       {!preview && <Button variant="ghost" size="sm" onClick={() => { setCopied(''); setHandoff(true); }}>Plan with an agent</Button>}
     </div>
-    <div className="layout-workspace" data-preview={preview}>
+    <LayoutDragContext base={layout.hash} disabled={saving || preview} onPlace={(...args) => void place(...args)}>
+    <div className="layout-workspace" data-preview={preview} data-editing={!preview}>
+      {!preview && <BlockPalette disabled={saving} onAdd={(block) => void add(block)} />}
       <div className="layout-stage">
         {showOutline && <div className="layout-outline" aria-label="Screen structure">{outline(root)}</div>}
         {preview && nodes.some((node) => node.states?.length) && <div className="layout-state-control"><Choice label="Preview state" value={state} onChange={setState}
           options={availableStates.filter((item) => item === 'default' || nodes.some((node) => node.states?.includes(item))).map((item) => [item, item])} /></div>}
-        <Wireframe layout={layout} device={device} state={preview ? state : 'default'} editing={!preview} selected={active.id} select={selectBlock} navigate={onScreen} />
-        {!root.children?.length && !preview && <div className="layout-start"><LayoutPanelTop /><h2>Start with a block</h2><AddBlock add={(kind) => void add(kind)} disabled={saving} /></div>}
+        <Wireframe layout={layout} device={device} state={preview ? state : 'default'} navigate={onScreen}
+          edit={preview ? undefined : { selected: active.id, select: selectBlock, disabled: saving, resize }} />
       </div>
       {!preview && <aside className="layout-inspector" aria-label="Layout details">
         <div className="layout-inspector-tabs" role="group" aria-label="Layout sidebar">
@@ -283,6 +269,7 @@ function LayoutEditor({ workspace, layout, block, initialTab, onCreate, onDoc, o
         </div>}
       </aside>}
     </div>
+    </LayoutDragContext>
     {settings && <ScreenSettings workspace={workspace} layout={layout} save={save} saving={saving} close={() => setSettings(false)} />}
     <Dialog open={handoff} onOpenChange={setHandoff}><DialogContent className="wide-dialog">
       <DialogHeader><DialogTitle>Plan {layout.title} with an agent</DialogTitle><DialogDescription>Send this brief to a coding agent connected to Athena.</DialogDescription></DialogHeader>
@@ -318,7 +305,7 @@ export function LayoutReview({ proposal, busy, onApprove, onRequest, onClose, on
       </ToggleGroup>
     </div>
     <div className="layout-workspace">
-      <div className="layout-stage">{chosen ? <Wireframe layout={chosen} device={device} state="default" editing={false} /> : <p>Preview unavailable.</p>}</div>
+      <div className="layout-stage">{chosen ? <Wireframe layout={chosen} device={device} state="default" /> : <p>Preview unavailable.</p>}</div>
       <aside className="layout-inspector layout-work-plan" aria-label="Plan review">
         <h2>Agent plan</h2>
         {proposal.summary && <p>{proposal.summary}</p>}
