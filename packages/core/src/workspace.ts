@@ -213,6 +213,23 @@ export function editDiagramNode(text: string, change: DiagramNodeEdit) {
   });
 }
 
+export function removeDiagramNode(text: string, id: string) {
+  return updateDiagramBlock(text, (yaml) => {
+    const model = diagramSchema.parse(yaml.toJS());
+    if (!model.nodes.some((node) => node.id === id)) throw new Error('The node could not be found.');
+
+    function prune(key: 'nodes' | 'edges' | 'overrides', remove: boolean[]) {
+      if (!remove.some(Boolean)) return;
+      const sequence = yaml.get(key, true);
+      if (!isSeq(sequence)) throw new Error('The diagram uses a shared YAML list that cannot be changed safely.');
+      sequence.items = sequence.items.filter((_, index) => !remove[index]);
+    }
+    prune('nodes', model.nodes.map((node) => node.id === id));
+    prune('edges', model.edges.map(({ from, to }) => from === id || to === id));
+    prune('overrides', (model.overrides ?? []).map((entry) => entry.id === id));
+  });
+}
+
 type DiagramConnectorEdit = { add: Diagram['edges'][number] } | { index: number; label?: string };
 
 export function editDiagramConnector(text: string, change: DiagramConnectorEdit) {

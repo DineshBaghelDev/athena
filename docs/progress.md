@@ -18,6 +18,7 @@ Updated: 2026-12-02
 - A screen or selected block can draft tasks. A connected agent can propose a screen layout and dependent tasks together, with a visual comparison and explicit approval before the changes are applied. The user queues the drafts, and required run checks plus human verification unlock downstream work. This covers parts of M2-05, M2-07, M4-01, M4-04, and M5-01 through M5-08.
 - Layout editing now supports placing block, row, and grid presets from a palette, dragging blocks between sections, and resizing selected blocks on the desktop canvas. These cover the placement and reordering portion of M5-03 and the direct sizing portion of M5-04.
 - Edge and corner resizing now works across desktop, tablet, and phone projections. Grids reclaim empty columns, navigation blocks can contain editable children, and explicit Preview supports sample form interactions and linked-screen navigation.
+- Layout blocks have directional insertion controls with local rows and stacks, and layouts preview and save property edits as they change. Delete removes selected layout subtrees or diagram nodes through the guarded write path, with diagram undo.
 - Projects can be created and opened in the local app. The connection dialog copies the project-specific Codex command and MCP configuration.
 
 ## Active

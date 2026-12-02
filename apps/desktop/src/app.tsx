@@ -6,7 +6,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { DiagramCanvas } from '@/components/diagram';
 import { DocumentSurface, documentDraftChanged, newDocument, startDocumentDraft, type DocumentDraft } from '@/components/documents';
 import { JumpDialog } from '@/components/jump';
-import { LayoutReview, LayoutSurface, NewLayout, type LayoutBlockDraft } from '@/components/layouts';
+import { LayoutReview, LayoutSurface, NewLayout, useLayoutAutosave, type LayoutBlockDraft } from '@/components/layouts';
 import { ProjectPicker } from '@/components/projects';
 import { ProposalInspector, RequestChanges } from '@/components/review';
 import { Explorer, StatusBar, Titlebar, type Screen } from '@/components/shell';
@@ -33,6 +33,7 @@ export function App() {
   const [layoutTab, setLayoutTab] = useState<'block' | 'work'>('block');
   const [layoutPreviewDevice, setLayoutPreviewDevice] = useState<LayoutViewport>();
   const [blockDrafts, setBlockDrafts] = useState<Record<string, LayoutBlockDraft>>({});
+  useLayoutAutosave(workspace, saving || !!connectionError, blockDrafts, setBlockDrafts, perform);
   const [creatingLayout, setCreatingLayout] = useState<{ brief?: Document } | null>(null);
   const [proposalId, setProposalId] = useState<string>();
   const [taskId, setTaskId] = useState<string | null>(null);
@@ -160,7 +161,7 @@ export function App() {
     if (id) { setProposalId(id); setVersion('current'); setSelected(null); }
   }
 
-  async function saveDiagram(action: Extract<Action, { type: 'edit-node' | 'move-node' | 'edit-connector' }>) {
+  async function saveDiagram(action: Extract<Action, { type: 'edit-node' | 'move-node' | 'remove-node' | 'edit-connector' }>) {
     if (!diagram) return null;
     const before = diagram;
     const result = await perform(action);
@@ -225,6 +226,7 @@ export function App() {
                       base: diagram.hash, saving: busy,
                       save: (change) => saveDiagram({ type: 'edit-node', target: diagram.id, ...change }),
                       move: (change) => saveDiagram({ type: 'move-node', target: diagram.id, ...change }),
+                      remove: (base, node) => saveDiagram({ type: 'remove-node', target: diagram.id, base, node }),
                       connector: (base, change) => saveDiagram({ type: 'edit-connector', target: diagram.id, base, change }),
                       canUndo: !!history?.past.length, canRedo: !!history?.future.length, restore: restoreDiagram,
                     } : undefined} />

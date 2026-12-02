@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { appendFrontmatterLinks, appendMarkdown, checkSchema, connectorPorts, diagramDiff, diagramNodeKinds, docId, documentLimit, documentMarkdown, editDiagramConnector, editDiagramNode, editFields, elementId, hashValue, makeMarkdown, nodeSides, readDiagram, readDocument, replaceDiagram, replaceFrontmatterLinks, setDiagramModel, setDocumentMarkdown, setNodePositions, stages, type Diagram, type Source, type Task, type TaskStage, type Workspace } from './workspace.ts';
+import { appendFrontmatterLinks, appendMarkdown, checkSchema, connectorPorts, diagramDiff, diagramNodeKinds, docId, documentLimit, documentMarkdown, editDiagramConnector, editDiagramNode, editFields, elementId, hashValue, makeMarkdown, nodeSides, readDiagram, readDocument, removeDiagramNode, replaceDiagram, replaceFrontmatterLinks, setDiagramModel, setDocumentMarkdown, setNodePositions, stages, type Diagram, type Source, type Task, type TaskStage, type Workspace } from './workspace.ts';
 import { applyLayoutModel, editLayoutBlock, layoutCanContain, layoutDiff, layoutEdit, layoutMarkdown, layoutNodes, layoutTemplates, makeLayout, readLayout,
   replaceLayoutBlock, screenPlan, type LayoutDocument, type LayoutNode, type ScreenPlanTask } from './layout.ts';
 
@@ -28,6 +28,7 @@ export const actionSchema = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('move-node'), ...diagramKey, node: elementId, x: coordinate, y: coordinate,
     preserve: z.array(z.object({ id: elementId, x: coordinate, y: coordinate })).max(1000).optional() }),
+  z.object({ type: z.literal('remove-node'), ...diagramKey, node: elementId }),
   z.object({ type: z.literal('edit-connector'), ...diagramKey, change: z.discriminatedUnion('operation', [
     z.object({ operation: z.literal('add'), from: elementId, to: elementId, ports: connectorPorts }),
     z.object({ operation: z.literal('label'), edge: elementId, label: z.string().trim().max(300) }),
@@ -87,6 +88,13 @@ function layoutRemoval(workspace: Workspace, layout: LayoutDocument, node: Layou
 
 export function layoutRemovalTasks(workspace: Workspace, layout: LayoutDocument, node: LayoutNode) {
   return layoutRemoval(workspace, layout, node).tasks;
+}
+
+function requireDiagramElementsUnlinked(workspace: Workspace, diagramId: string, ids: string[]) {
+  if (!ids.length) return;
+  const refs = new Set(ids.map((id) => diagramId + '#' + id));
+  requireThat(!workspace.tasks.some((task) => task.links.some((ref) => refs.has(ref))), 'validation_failed',
+    'This change would remove a node or connector linked to a task.');
 }
 
 const priority = { urgent: 0, high: 1, medium: 2, low: 3 };
@@ -172,7 +180,7 @@ function checkActor(workspace: Workspace, action: Action, actor: Actor) {
   if (actor.kind === 'human') return;
   requireThat(workspace.settings.write_policy?.mode !== 'read-only', 'policy_denied', 'This workspace is read-only for agents.');
   requireThat(!['approve', 'request-changes', 'verify', 'ready', 'move-task'].includes(action.type), 'policy_denied', 'This decision belongs to a human reviewer.');
-  requireThat(!['edit-node', 'move-node', 'edit-connector', 'restore-diagram', 'create-doc', 'edit-doc', 'create-layout', 'edit-layout', 'describe-layout', 'plan-layout', 'queue-layout'].includes(action.type),
+  requireThat(!['edit-node', 'move-node', 'remove-node', 'edit-connector', 'restore-diagram', 'create-doc', 'edit-doc', 'create-layout', 'edit-layout', 'describe-layout', 'plan-layout', 'queue-layout'].includes(action.type),
     'proposal_required', 'Agents submit design changes for human review.');
 }
 
@@ -339,7 +347,16 @@ export function planAction(workspace: Workspace, input: unknown, actor: Actor, n
     const nodeId = change.operation === 'add' ? change.parent : change.node;
     const target = nodes.find(({ id }) => id === nodeId);
     requireThat(target, 'not_found', 'That layout block could not be found.');
-    if (change.operation === 'remove' || change.operation === 'move' || change.operation === 'relocate') requireThat(target !== layout.model.root, 'validation_failed', 'The screen frame stays in place.');
+    if (change.operation === 'remove' || change.operation === 'move' || change.operation === 'relocate' || change.operation === 'add-beside') {
+      requireThat(target !== layout.model.root, 'validation_failed', 'The screen frame stays in place.');
+    }
+    if (change.operation === 'add' || change.operation === 'add-beside') {
+      requireThat(!change.direction || change.kind === 'container', 'validation_failed', 'Only sections have an arrangement.');
+    }
+    if (change.operation === 'add-beside') {
+      const parent = nodes.find((node) => node.children?.some(({ id }) => id === target.id));
+      requireThat(parent && layoutCanContain(parent), 'validation_failed', 'Place blocks beside siblings in a section or navigation block.');
+    }
     if (change.operation === 'add' || change.operation === 'relocate') {
       const parent = change.operation === 'add' ? target : nodes.find(({ id }) => id === change.parent);
       requireThat(parent, 'not_found', 'That section could not be found.');
@@ -348,7 +365,6 @@ export function planAction(workspace: Workspace, input: unknown, actor: Actor, n
       requireThat(!(change.before && after), 'validation_failed', 'Choose one insertion point.');
       const anchor = change.before ?? after;
       requireThat(!anchor || parent.children?.some(({ id }) => id === anchor), 'stale_base', 'That insertion point moved.');
-      if (change.operation === 'add') requireThat(!change.direction || change.kind === 'container', 'validation_failed', 'Only sections have an arrangement.');
       if (change.operation === 'relocate') requireThat(![...layoutNodes(target)].some(({ id }) => id === parent.id),
         'validation_failed', 'A section cannot move into itself or one of its descendants.');
     }
@@ -368,12 +384,12 @@ export function planAction(workspace: Workspace, input: unknown, actor: Actor, n
       }
     }
     if (change.operation === 'update' && change.fields.navigate) requireThat(workspace.layouts.some(({ id }) => id === change.fields.navigate), 'not_found', 'The destination screen could not be found.');
-    const id = change.operation === 'add' ? 'block-' + nonce : target.id;
+    const id = change.operation === 'add' || change.operation === 'add-beside' ? 'block-' + nonce : target.id;
     const text = editLayoutBlock(layout.text, layout.model, change, id);
     return { id, edits: text === layout.text ? [] : [set(layout, text), ...taskEdits] };
   }
 
-  if (action.type === 'move-node' || action.type === 'restore-diagram') {
+  if (action.type === 'move-node' || action.type === 'remove-node' || action.type === 'restore-diagram') {
     const diagram = workspace.diagrams.find(({ id }) => id === action.target);
     requireThat(diagram, 'not_found', 'The diagram could not be found.');
     requireHash(diagram, action.base);
@@ -386,9 +402,19 @@ export function planAction(workspace: Workspace, input: unknown, actor: Actor, n
       const text = setNodePositions(diagram.text, [{ id: action.node, x: action.x, y: action.y }, ...keep]);
       return { id: action.node, edits: [set(diagram, text)] };
     }
+    if (action.type === 'remove-node') {
+      requireThat(diagram.model.nodes.some(({ id }) => id === action.node), 'not_found', 'The node could not be found.');
+      const edges = diagram.model.edges.filter(({ from, to }) => from === action.node || to === action.node).map(({ id }) => id);
+      requireDiagramElementsUnlinked(workspace, diagram.id, [action.node, ...edges]);
+      try { return { id: action.node, edits: [set(diagram, removeDiagramNode(diagram.text, action.node))] }; }
+      catch { throw new WorkspaceError('validation_failed', 'The node could not be removed safely. Check the diagram Markdown.'); }
+    }
     const { doc } = readDocument({ path: diagram.path, hash: diagram.hash, text: action.text });
     requireThat(doc.id === diagram.id && doc.type === 'diagram', 'validation_failed', 'The history belongs to another diagram.');
-    readDiagram(doc);
+    const { model } = readDiagram(doc);
+    const remaining = new Set([...model.nodes, ...model.edges].map(({ id }) => id));
+    requireDiagramElementsUnlinked(workspace, diagram.id, [...diagram.model.nodes, ...diagram.model.edges]
+      .filter(({ id }) => !remaining.has(id)).map(({ id }) => id));
     return { id: diagram.id, edits: [set(diagram, replaceDiagram(diagram.text, doc.text))] };
   }
 

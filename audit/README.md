@@ -123,3 +123,11 @@ The test used a separate writable workspace. The default Northstar project was l
 | Screenshot replay | Independent Chromium QA on an isolated copy measured the original 16 px sidebar overlapping the next card. After the fix the boxes occupied x=230–374 and x=374–602 at 870 × 670, the sidebar title stayed on one line, and both could be resized without overlap. Phone preview stacked them, and the 40 px nested grid test also kept its boxes separate. |
 | Compact editing | Independent Chromium QA switched palette categories at the narrow viewport and verified that merely opening or previewing the layout preserved the Markdown bytes. |
 | Linked removal | Independent Chromium QA confirmed removing a linked sidebar preserved the task ID, title, status, body, and acceptance criteria, with the task link reattached to the screen. Core tests verified stale confirmations and preservation of YAML comments and external aliases. |
+
+## 2026-12-02 — Directional placement, live properties, and Delete
+
+| Check | Result |
+| --- | --- |
+| Mouse build | Built a screen from a blank layout with a Sidebar and Workspace beside it, dragged a Button into the Workspace, and centered it in the inspector. The alignment rendered before the save response and persisted after reload. Independent Chromium QA also exercised all four insertion sides, other siblings, mobile reflow, and invalid input. |
+| Keyboard removal | Delete kept ordinary text editing inside property fields. Deleting a layout section removed its child button and retained the linked task on the screen. Deleting a diagram node removed the incident connector, and Undo restored both. |
+| Automated verification | All 29 tests and the production build passed. Core tests cover directional grouping, legacy YAML and alignment reset, nested links, diagram undo and redo, and hash races. |

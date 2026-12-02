@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { diagramBox, diagramRanks, nearestBoxPosition, routeDiagramWire } from '../src/diagram-layout.ts';
-import { appendFrontmatterLinks, contextPack, diagramDiff, editFields, loadWorkspace, readDiagram, readDocument, type Source } from '../src/workspace.ts';
+import { appendFrontmatterLinks, contextPack, diagramDiff, editFields, loadWorkspace, makeMarkdown, readDiagram, readDocument, type Source } from '../src/workspace.ts';
 import { human, nextTask, planAction, WorkspaceError } from '../src/workflow.ts';
 
 const fileNames = [
@@ -121,6 +121,52 @@ test('diagram placement and history preserve prose and reject a stale base', () 
   const restore = { type: 'restore-diagram', target: initial.id, base: hash(withProse), text: source };
   assert.equal(planAction(load(withProse), restore, human, Date.now(), 'undo').edits[0].text, source + '\nAdditional prose.\n');
   assert.throws(() => planAction(load(withProse), restore, agent, Date.now(), 'agent'), (error) => error instanceof WorkspaceError && error.code === 'proposal_required');
+});
+
+test('deleting a diagram node removes its connectors and overrides in a guarded, undoable edit', () => {
+  const target = 'diagram-delete';
+  const original = '\uFEFF' + makeMarkdown({ schema: 1, id: target, type: 'diagram', title: 'Delete node' }, [
+    'Unrelated graph prose.', '', '```athena-diagram', 'version: 1', 'kind: architecture', 'direction: LR # preserve direction',
+    'nodes:', '  - {id: before, type: service, text: Before, custom: retained} # preserve node comment',
+    '  - {id: center, type: service, text: Center}', '  - {id: after, type: service, text: After}',
+    'edges:', '  - {id: inbound, from: before, to: center}', '  - {id: outbound, from: center, to: after}',
+    '  - {id: independent, from: before, to: after} # preserve connector',
+    'overrides:', '  - {id: center, x: 120, y: 180, pinned: true}', '  - {id: after, x: 320, y: 80, pinned: true} # preserve pin',
+    '```', '', 'Closing graph prose.',
+  ].join('\n')).replace(/\n/g, '\r\n');
+  const load = (text: string, refs: string[] = []) => {
+    const task = makeMarkdown({ schema: 1, id: 'task-delete-protection', type: 'task', title: 'Linked task', status: 'draft', links: refs },
+      '## Acceptance criteria\n\n- Verify the linked element.');
+    return loadWorkspace([files[0], { path: 'diagrams/delete.md', hash: hash(text), text },
+      { path: 'tasks/delete-protection.md', hash: hash(task), text: task }], 'deletion', 'northstar');
+  };
+  const remove = { type: 'remove-node', target, node: 'center', base: hash(original) };
+  const plan = planAction(load(original, [target, target + '#independent']), remove, human, 0, 'remove');
+  assert.equal(plan.id, 'center');
+  assert.equal(plan.edits.length, 1);
+  const removed = plan.edits[0].text;
+  const { model } = load(removed).diagrams[0];
+  assert.deepEqual(model.nodes.map(({ id }) => id), ['before', 'after']);
+  assert.deepEqual(model.edges.map(({ id }) => id), ['independent']);
+  assert.deepEqual(model.overrides, [{ id: 'after', x: 320, y: 80, pinned: true }]);
+  assert.match(removed, /^\uFEFF---\r\n/);
+  assert(!removed.replaceAll('\r\n', '').includes('\n'));
+  for (const text of ['Unrelated graph prose.', 'Closing graph prose.', '# preserve direction', '# preserve node comment',
+    'custom: retained', '# preserve connector', '# preserve pin']) assert(removed.includes(text));
+
+  assert.throws(() => planAction(load(removed), remove, human, 0, 'stale'),
+    (error) => error instanceof WorkspaceError && error.code === 'stale_base');
+  assert.throws(() => planAction(load(original), remove, agent, 0, 'agent'),
+    (error) => error instanceof WorkspaceError && error.code === 'proposal_required');
+  for (const id of ['center', 'inbound', 'outbound']) {
+    assert.throws(() => planAction(load(original, [target + '#' + id]), remove, human, 0, 'linked'), /linked to a task/);
+  }
+
+  const undo = { type: 'restore-diagram', target, base: hash(removed), text: original };
+  assert.equal(planAction(load(removed), undo, human, 0, 'undo').edits[0].text, original);
+  const redo = { ...undo, base: hash(original), text: removed };
+  assert.equal(planAction(load(original), redo, human, 0, 'redo').edits[0].text, removed);
+  assert.throws(() => planAction(load(original, [target + '#inbound']), redo, human, 0, 'linked-redo'), /linked to a task/);
 });
 
 test('automatic layout ranks use connections and also place disconnected cycles', () => {

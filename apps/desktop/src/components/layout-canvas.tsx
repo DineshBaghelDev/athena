@@ -5,11 +5,12 @@ import {
 } from '@dnd-kit/core';
 import {
   BetweenHorizontalStart, Columns2, GripVertical, Grid2X2, Heading, Image, LayoutPanelTop, List, MousePointer2,
-  PanelsTopLeft, RectangleEllipsis, Square, SquareCheck, Table2, TextCursorInput, Type,
+  PanelsTopLeft, Plus, RectangleEllipsis, Square, SquareCheck, Table2, TextCursorInput, Type,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { layoutCanContain, layoutNodes, type LayoutBlockInput, type LayoutDocument, type LayoutKind, type LayoutNode, type LayoutViewport } from '../../../../packages/core/src/layout.ts';
+import { layoutArrangement, layoutCanContain, layoutKinds, layoutNodes, layoutSides, type LayoutBlockInput, type LayoutDocument, type LayoutKind, type LayoutNode, type LayoutSide, type LayoutViewport } from '../../../../packages/core/src/layout.ts';
 import { WireBlockFace, WireNavigationChrome } from './wire-block-face';
 import { sidebarMinWidth, wireGridTracks, wireResizeWidthLimit, wireRowSizing, wireWidth, type WireDimensions, type WireResizeDraft } from './wire-sizing';
 
@@ -187,6 +188,7 @@ function PaletteBlock({ kind, disabled, onAdd }: { kind: LayoutKind | 'row' | 'g
 type WireframeEdit = {
   selected: string; select: (id: string) => void; disabled: boolean;
   resize: (id: string, dimensions: WireDimensions, base: string) => void;
+  addBeside: (id: string, side: LayoutSide, block: LayoutBlockInput, base: string) => void;
 };
 type WireframeProps = {
   layout: LayoutDocument; device: LayoutViewport; state: string; edit?: WireframeEdit; interactive?: boolean; navigate?: (id: string) => void;
@@ -212,13 +214,15 @@ function WireNode({ node, base, depth, parent, parentDirection, next, device, st
   const container = layoutCanContain(node);
   const children = node.children ?? [];
   const visible = children.filter((child) => !(child.responsive?.[device]?.hidden ?? child.hidden));
-  const arrangement = settings.direction ?? (nav === 'navbar' ? 'row' : container ? 'column' : undefined);
-  const direction = device === 'mobile' && !node.responsive?.mobile?.direction && arrangement === 'row' && nav !== 'navbar' ? 'column' : arrangement;
+  const direction = layoutArrangement(node, device);
   const maxColumns = node.responsive?.[device]?.columns ?? (device === 'mobile' ? 1 : device === 'tablet' ? Math.min(settings.columns ?? 2, 2) : settings.columns ?? 3);
   const columns = Math.min(maxColumns, Math.max(1, visible.length));
   const gap = settings.gap ?? (nav ? 8 : 0);
   const grid = direction === 'grid' ? wireGridTracks(visible, columns, gap, device, sizing) : undefined;
-  const width = wireWidth(node, device, sizing);
+  const horizontalAlignment = parentDirection !== 'row';
+  const inheritedAlignment = parent?.responsive?.[device]?.align ?? parent?.align;
+  const stretch = (settings.alignSelf ?? inheritedAlignment) === 'stretch' && horizontalAlignment;
+  const width = wireWidth(node, device, sizing) ?? (stretch ? '100%' : undefined);
   const current = sizing?.id === node.id ? sizing : undefined;
   const grow = current?.width === undefined ? settings.grow : 0;
   const height = current?.height ?? settings.height;
@@ -227,7 +231,10 @@ function WireNode({ node, base, depth, parent, parentDirection, next, device, st
     ...(grid ? { display: 'grid', gridTemplateColumns: grid.template } :
       direction === 'row' || direction === 'column' ? { display: 'flex', flexDirection: direction } : {}),
     ...(direction === 'row' && visible.some((child) => child.type === 'sidebar') ? { flexWrap: 'wrap' } : {}),
-    ...(parent && parentDirection === 'row' ? wireRowSizing(node, parent, width, grow) : {}) };
+    ...(parent && parentDirection === 'row' ? wireRowSizing(node, parent, width, grow) : {}),
+    justifyContent: settings.justify, alignItems: grid ? undefined : settings.align, justifyItems: grid ? settings.align : undefined,
+    alignSelf: parent && layoutArrangement(parent, device) !== 'grid' ? settings.alignSelf : undefined,
+    justifySelf: parent && layoutArrangement(parent, device) === 'grid' ? settings.alignSelf : undefined };
   const label = nodeTitle(node);
   const blockFace = <WireBlockFace {...{ node, label, state }} interactive={!!interactive}
     navigate={node.navigate && screenIds?.has(node.navigate) ? navigate : undefined} />;
@@ -253,6 +260,22 @@ function WireNode({ node, base, depth, parent, parentDirection, next, device, st
 function DropZone({ point, axis, disabled }: { point: DropPoint; axis?: 'x' | 'y'; disabled: boolean }) {
   const { setNodeRef, isOver } = useDroppable({ id: point.node + ':' + point.side, data: point, disabled });
   return <span ref={setNodeRef} className="wire-drop-zone" aria-hidden="true" data-drop-side={point.side} data-drop-axis={axis} data-over={isOver} />;
+}
+
+function AddBeside({ side, label, add }: { side: LayoutSide; label: string; add: (block: LayoutBlockInput) => void }) {
+  const description = side === 'top' ? 'Add above ' + label : side === 'bottom' ? 'Add below ' + label : 'Add to ' + side + ' of ' + label;
+  return <DropdownMenu>
+    <DropdownMenuTrigger asChild><Button type="button" variant="outline" size="icon-xs" className="wire-add"
+      data-side={side} aria-label={description} title={description} onClick={(event) => event.stopPropagation()}><Plus /></Button></DropdownMenuTrigger>
+    <DropdownMenuContent aria-label={description} side={side} className="layout-side-menu" collisionPadding={12}>
+      <DropdownMenuItem onSelect={() => add({ kind: 'container', direction: 'row' })}><Columns2 />Row</DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => add({ kind: 'container', direction: 'grid' })}><Grid2X2 />Grid</DropdownMenuItem>
+      {layoutKinds.map((kind) => {
+        const Icon = blockKinds[kind].icon;
+        return <DropdownMenuItem key={kind} onSelect={() => add({ kind })}><Icon />{blockKinds[kind].label}</DropdownMenuItem>;
+      })}
+    </DropdownMenuContent>
+  </DropdownMenu>;
 }
 
 const resizeHandles = [
@@ -350,6 +373,8 @@ function EditableNode({ node, base, depth, parent, parentDirection, next, edit, 
     {parent && <Button {...attributes} {...listeners} ref={setActivatorNodeRef} id={layoutGripId(node.id)} type="button"
       variant="outline" size="icon-xs" className="wire-grip" aria-label={'Move ' + label} aria-pressed={selected} disabled={edit.disabled}
       title={'Drag ' + label} onClick={(event) => { event.stopPropagation(); edit.select(node.id); }}><GripVertical /></Button>}
+    {canResize && parent && layoutCanContain(parent) && layoutSides.map((side) =>
+      <AddBeside key={side} side={side} label={label} add={(block) => edit.addBeside(node.id, side, block, base)} />)}
     {canResize && resizeHandles.map((handle) =>
       <Button key={handle.side} type="button" variant="outline" size="icon-xs" tabIndex={-1}
         className="wire-resize" data-side={handle.side.replace(' ', '-')} title={'Resize from ' + handle.side}

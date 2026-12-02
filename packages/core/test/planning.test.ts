@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { layoutMarkdown, layoutNodes, makeLayout } from '../src/layout.ts';
+import { layoutArrangement, layoutMarkdown, layoutNodes, makeLayout, type LayoutNode, type LayoutSide, type LayoutViewport } from '../src/layout.ts';
 import { human, layoutRemovalTasks, nextTask, planAction, type Actor } from '../src/workflow.ts';
 import { contextPack, documentMarkdown, loadWorkspace, makeMarkdown, replaceFrontmatterLinks, type Source } from '../src/workspace.ts';
 
@@ -94,6 +94,85 @@ test('task generation is repeatable without duplicating already planned layout b
   apply(action, 'retry');
   assert.equal(current().tasks.length, 1);
   assert.throws(() => apply({ type: 'edit-layout', target, base: layout.hash, change: { operation: 'remove', node: 'dashboard' } }, 'remove'), /linked to a task/);
+});
+
+test('directional insertion keeps the anchor and existing siblings in their relative order', () => {
+  const id = 'layout-directional';
+  const source = '\uFEFF' + makeMarkdown({ schema: 1, id, type: 'layout', title: 'Directions' }, [
+    'Unrelated screen prose.', '', '```athena-layout', 'version: 1', 'root:', '  id: root', '  type: container',
+    '  direction: grid', '  columns: 3', '  justify: space-around # existing authored value', '  children:',
+    '    - {id: beginning, type: heading}', '    - id: anchor', '      type: card', '      label: Anchor # anchor note',
+    '      extension: preserved', '    - {id: ending, type: heading}', '```', '', 'Closing prose.',
+  ].join('\n')).replace(/\n/g, '\r\n');
+  const { current, apply } = project([{ path: 'layouts/' + id + '.md', text: source, hash: digest(source) }]);
+  const initial = current().layouts[0];
+  const layout = () => current().layouts[0];
+  const node = (id: string) => [...layoutNodes(layout().model.root)].find((block) => block.id === id)!;
+  const ids = (parent: LayoutNode) => parent.children?.map(({ id }) => id);
+  const add = (side: LayoutSide, nonce: string, viewport: LayoutViewport = 'desktop') =>
+    apply({ type: 'edit-layout', target: id, base: layout().hash,
+      change: { operation: 'add-beside', node: 'anchor', side, kind: 'text', viewport } }, nonce);
+  const invalid = { type: 'edit-layout', target: id, base: initial.hash,
+    change: { operation: 'add-beside', node: 'root', side: 'left', kind: 'text', viewport: 'desktop' } };
+  assert.throws(() => apply(invalid, 'invalid-root'), /screen frame/);
+  assert.throws(() => apply({ ...invalid, change: { ...invalid.change, node: 'anchor', direction: 'grid' } }, 'invalid-kind'), /Only sections/);
+  assert.throws(() => apply({ ...invalid, change: { ...invalid.change, node: 'anchor' } }, 'agent-attempt', agent), /human review/);
+  assert.equal(add('left', 'west'), 'block-west');
+  assert.deepEqual(ids(layout().model.root), ['beginning', 'block-west-group', 'ending']);
+  assert.deepEqual(ids(node('block-west-group')), ['block-west', 'anchor']);
+  assert.equal(layoutArrangement(node('block-west-group'), 'desktop'), 'row');
+  assert.throws(() => apply({ ...invalid, change: { ...invalid.change, node: 'anchor' } }, 'stale'), /changed on disk/);
+
+  assert.equal(add('right', 'east'), 'block-east');
+  assert.deepEqual(ids(node('block-west-group')), ['block-west', 'anchor', 'block-east']);
+  assert.equal(add('top', 'north'), 'block-north');
+  assert.deepEqual(ids(node('block-west-group')), ['block-west', 'block-north-group', 'block-east']);
+  assert.deepEqual(ids(node('block-north-group')), ['block-north', 'anchor']);
+  assert.equal(add('bottom', 'south'), 'block-south');
+  assert.deepEqual(ids(node('block-north-group')), ['block-north', 'anchor', 'block-south']);
+
+  assert.equal(add('right', 'phone', 'mobile'), 'block-phone');
+  const phoneGroup = node('block-phone-group');
+  assert.equal(layoutArrangement(phoneGroup, 'mobile'), 'row');
+  assert.deepEqual(ids(phoneGroup), ['anchor', 'block-phone']);
+  assert.deepEqual(ids(node('block-north-group')), ['block-north', 'block-phone-group', 'block-south']);
+  assert.deepEqual(ids(layout().model.root), ['beginning', 'block-west-group', 'ending']);
+  assert.equal(layout().model.root.direction, 'grid');
+  assert.equal(layout().model.root.columns, 3);
+  const saved = layout().text;
+  assert.equal(saved.charAt(0), '\uFEFF');
+  assert(!saved.replaceAll('\r\n', '').includes('\n'));
+  assert.match(saved, /label: Anchor # anchor note\r\n\s+extension: preserved/);
+  assert.match(saved, /justify: space-around # existing authored value/);
+  assert.match(saved, /Unrelated screen prose\./);
+  assert.match(saved, /Closing prose\./);
+});
+
+test('directional insertion reorients a single-child container only where needed and alignment can be cleared', () => {
+  const { current, apply } = project();
+  const target = apply({ type: 'create-layout', title: 'Device layout', template: 'blank' }, 'device');
+  const edit = (change: unknown, nonce: string) =>
+    apply({ type: 'edit-layout', target, base: current().layouts[0].hash, change }, nonce);
+  const root = () => current().layouts[0].model.root;
+  const card = edit({ operation: 'add', parent: 'root', kind: 'card' }, 'card');
+  const adjacent = edit({ operation: 'add-beside', node: card, side: 'left', kind: 'container', direction: 'grid', viewport: 'mobile' }, 'adjacent');
+  assert.deepEqual(root().children?.map(({ id }) => id), [adjacent, card]);
+  assert.equal(root().children?.[0]?.direction, 'grid');
+  assert.equal(layoutArrangement(root(), 'mobile'), 'row');
+  assert.equal(layoutArrangement(root(), 'desktop'), 'column');
+
+  edit({ operation: 'update', node: 'root', fields: { align: 'center', justify: 'space-between' } }, 'align-root');
+  edit({ operation: 'update', node: card, fields: { alignSelf: 'end' } }, 'align-card');
+  assert.equal(root().align, 'center');
+  assert.equal(root().justify, 'space-between');
+  assert.equal(root().children?.[1]?.alignSelf, 'end');
+  assert.throws(() => edit({ operation: 'update', node: card, fields: { alignSelf: 'baseline' } }, 'invalid-alignment'));
+  edit({ operation: 'update', node: 'root', fields: {}, clear: ['align', 'justify'] }, 'clear-root');
+  edit({ operation: 'update', node: card, fields: {}, clear: ['alignSelf'] }, 'clear-card');
+  assert.equal(root().align, undefined);
+  assert.equal(root().justify, undefined);
+  assert.equal(root().children?.[1]?.alignSelf, undefined);
+  assert.equal(layoutArrangement(root(), 'mobile'), 'row');
 });
 
 test('layout placement preserves subtrees and rejects invalid or stale destinations', () => {

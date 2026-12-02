@@ -323,7 +323,7 @@ button:focus-visible, [role='button']:focus-visible, input:focus-visible, textar
 .markdown-page pre { padding: 11px 14px; background: var(--board); border: 1px solid var(--rule); border-radius: 7px; overflow: auto; }
 .markdown-page pre code { padding: 0; }
 .layout-form { display: grid; gap: 10px; }
-.layout-field-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.layout-field-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: 8px; }
 .layout-select { width: 100%; justify-content: space-between; color: var(--ink); }
 .layout-select span { overflow: hidden; text-overflow: ellipsis; }
 .layout-brief { height: auto; padding: 3px 0 0; font-size: 12px; }
@@ -365,7 +365,7 @@ button:focus-visible, [role='button']:focus-visible, input:focus-visible, textar
 .wire-block[data-editing='true'] { cursor: grab; }
 .wire-block[data-editing='true']:hover:not([data-selected='true'], :has(.wire-block:hover)) { outline: 1px dashed #8298c0; outline-offset: 2px; }
 .wire-block[data-editing='true'][data-type='container'] { box-shadow: inset 0 0 0 1px #d9e0ec; }
-.wire-block[data-selected='true'] { z-index: 1; outline: 2px solid #3155c5; outline-offset: 2px; }
+.wire-block[data-selected='true'] { z-index: 4; outline: 2px solid #3155c5; outline-offset: 2px; }
 .wire-block[data-picked-up='true'] { opacity: .45; }
 .wire-block[data-type='container']:not([data-sized-height='true']) { min-height: 24px; }
 .wire-block[data-type='navbar'], .wire-block[data-type='sidebar'] { padding-block: 9px; padding-inline: min(11px, 25%); background: #e9edf3; font-weight: 620; }
@@ -388,11 +388,11 @@ button:focus-visible, [role='button']:focus-visible, input:focus-visible, textar
 .wire-block:is([data-type='sidebar'], [data-type='navbar']) > .wire-empty-section { min-height: 30px; }
 .wire-block[data-type='sidebar'] > .wire-empty-section { flex: 0 1 auto; }
 .wire-block[data-sized-height='true'] > .wire-empty-section { min-height: 0; overflow: clip; }
-.wire-grip, .wire-resize { position: absolute; z-index: 2; touch-action: none; }
-.wire-block > .wire-grip { top: 6px; right: 6px; width: 22px; height: 22px; padding: 0; cursor: grab; opacity: 0; }
+.wire-grip, .wire-resize, .wire-add { position: absolute; z-index: 2; touch-action: none; }
+.wire-block > .wire-grip { top: 6px; right: 6px; width: 22px; height: 22px; padding: 0; cursor: grab; opacity: 0; pointer-events: none; }
 .wire-grip svg { width: 13px; height: 13px; }
 .wire-block[data-type='container'] > .wire-grip { top: -10px; right: -2px; }
-.wire-block[data-selected='true'] > .wire-grip, .wire-block:hover:not(:has(.wire-block:hover)) > .wire-grip, .wire-grip:focus-visible { opacity: 1; }
+.wire-block[data-selected='true'] > .wire-grip, .wire-block:hover:not(:has(.wire-block:hover)) > .wire-grip, .wire-grip:focus-visible { opacity: 1; pointer-events: auto; }
 .wire-block > .wire-resize { z-index: 3; padding: 0; width: 9px; height: 9px; border-color: #3155c5; border-radius: 2px; }
 .wire-resize::after { content: ''; position: absolute; inset: -3px; }
 .wire-block > .wire-resize:is([data-side='left'], [data-side='right']) { top: calc(50% - 10px); height: 20px; cursor: ew-resize; }
@@ -403,8 +403,17 @@ button:focus-visible, [role='button']:focus-visible, input:focus-visible, textar
 .wire-resize[data-side^='bottom'] { bottom: -5px; }
 .wire-resize:is([data-side='top-left'], [data-side='bottom-right']) { cursor: nwse-resize; }
 .wire-resize:is([data-side='top-right'], [data-side='bottom-left']) { cursor: nesw-resize; }
+.wire-block > .wire-add { z-index: 3; width: 20px; height: 20px; padding: 0; border-color: #8aa2d6; background: #fff; color: #27479e; }
+.wire-block > .wire-add:hover, .wire-block > .wire-add[data-state='open'] { border-color: #3155c5; background: var(--selected); }
+.wire-add:is([data-side='left'], [data-side='right']) { top: calc(50% - 10px); }
+.wire-add:is([data-side='top'], [data-side='bottom']) { left: calc(50% - 10px); }
+.wire-add[data-side='left'] { left: -26px; }
+.wire-add[data-side='right'] { right: -26px; }
+.wire-add[data-side='top'] { top: -26px; }
+.wire-add[data-side='bottom'] { bottom: -26px; }
+.layout-side-menu { max-height: min(400px, var(--radix-dropdown-menu-content-available-height)); overflow-y: auto; }
 .wire-size-readout { position: absolute; z-index: 3; right: 0; bottom: 0; padding: 2px 5px; border-radius: 4px; background: #3155c5; color: #fff; font-size: 11px; white-space: nowrap; pointer-events: none; }
-.layout-drag-surface[data-dragging='true'] .wire-block[data-editing] > :is(.wire-grip, .wire-resize) { opacity: 0; pointer-events: none; }
+.layout-drag-surface[data-dragging='true'] .wire-block[data-editing] > :is(.wire-grip, .wire-resize, .wire-add) { opacity: 0; pointer-events: none; }
 .wire-drop-zone { position: absolute; pointer-events: none; }
 .wire-drop-zone[data-drop-side='inside'] { inset: 0; border-radius: inherit; }
 .wire-drop-zone[data-drop-side='inside'][data-over='true'] { z-index: 2; box-shadow: inset 0 0 0 2px #3155c5; background: #3155c512; }
@@ -432,6 +441,13 @@ button:focus-visible, [role='button']:focus-visible, input:focus-visible, textar
 .layout-size-field { min-width: 0; }
 .layout-size-hint { color: var(--muted-ink); font-size: 11px; line-height: 1.4; }
 .layout-removal-tasks { max-height: 180px; overflow: auto; padding-left: 18px; list-style: disc; font-size: 13px; overflow-wrap: anywhere; }
+.layout-property-actions { display: flex; align-items: center; gap: 5px; color: var(--muted-ink); font-size: 11px; }
+.layout-property-actions > span { flex: 1; }
+@media (min-width: 701px) {
+  .layout-inspector[data-tab='block'] { display: flex; flex-direction: column; overflow: hidden; }
+  .layout-inspector[data-tab='block'] .block-properties { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .layout-inspector[data-tab='block'] .layout-block-fields { align-content: start; overflow: auto; padding: 0 4px 6px 2px; }
+}
 .block-properties textarea { min-height: 70px; }
 .layout-states { display: flex; flex-wrap: wrap; gap: 4px; }
 .layout-states legend { margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--muted-ink); }
@@ -493,7 +509,7 @@ button:focus-visible, [role='button']:focus-visible, input:focus-visible, textar
   .layout-palette-block .palette-grip { display: none; }
 }
 @media (pointer: coarse) {
-  .wire-block > .wire-grip { opacity: 1; }
+  .wire-block > .wire-grip { opacity: 1; pointer-events: auto; }
 }
 @media (max-width: 700px) {
   :root { --bar-height: 54px; }

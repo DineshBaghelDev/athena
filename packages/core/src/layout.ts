@@ -7,13 +7,23 @@ export const layoutKinds = ['container', 'navbar', 'sidebar', 'heading', 'text',
 export const layoutTemplates = ['blank', 'dashboard', 'form', 'list-detail'] as const;
 export const layoutDirections = ['row', 'column', 'grid'] as const;
 export const layoutViewports = ['desktop', 'tablet', 'mobile'] as const;
+export const layoutSides = ['left', 'right', 'top', 'bottom'] as const;
+export const layoutAlignments = ['start', 'center', 'end', 'stretch'] as const;
+export const layoutJustifications = ['start', 'center', 'end', 'space-between'] as const;
 export type LayoutKind = typeof layoutKinds[number];
 export type LayoutViewport = typeof layoutViewports[number];
+export type LayoutSide = typeof layoutSides[number];
 const size = z.union([z.number().min(0).max(10_000), z.string().regex(/^(auto|\d+(?:\.\d+)?%)$/)]);
+const alignmentFields = {
+  align: z.enum(layoutAlignments).optional(),
+  justify: z.enum(layoutJustifications).optional(),
+  alignSelf: z.enum(layoutAlignments).optional(),
+};
 const projection = z.looseObject({
   direction: z.enum(layoutDirections).optional(), columns: z.number().int().min(1).max(12).optional(),
   padding: z.number().min(0).max(200).optional(), gap: z.number().min(0).max(200).optional(),
   width: size.optional(), height: size.optional(), grow: z.number().min(0).optional(), hidden: z.boolean().optional(),
+  ...alignmentFields,
 });
 export const layoutFields = projection.extend({
   label: z.string().max(150).optional(), placeholder: z.string().max(150).optional(), note: z.string().max(6000).optional(),
@@ -29,9 +39,22 @@ export type LayoutNode = LayoutFields & {
 export function layoutCanContain(node: Pick<LayoutNode, 'type'>) {
   return node.type === 'container' || node.type === 'sidebar' || node.type === 'navbar';
 }
+export function layoutArrangement(node: LayoutNode, device: LayoutViewport): LayoutFields['direction'] {
+  const override = node.responsive?.[device]?.direction;
+  const direction = override ?? node.direction ?? (node.type === 'navbar' ? 'row' : layoutCanContain(node) ? 'column' : undefined);
+  return device === 'mobile' && !override && direction === 'row' && node.type !== 'navbar' ? 'column' : direction;
+}
+
+// Existing authored layouts may carry alignment metadata from before it was editable.
+const legacyAlignments = {
+  align: alignmentFields.align.catch(undefined),
+  justify: alignmentFields.justify.catch(undefined),
+  alignSelf: alignmentFields.alignSelf.catch(undefined),
+};
 const layoutNode: z.ZodType<LayoutNode> = z.lazy(() => layoutFields.loose().extend({
+  ...legacyAlignments,
   id: elementId, type: z.string().min(1), children: z.array(layoutNode).optional(),
-  responsive: z.partialRecord(z.enum(layoutViewports), projection).optional(),
+  responsive: z.partialRecord(z.enum(layoutViewports), projection.extend(legacyAlignments)).optional(),
 }));
 const modelSchema = z.looseObject({
   version: z.literal(1), root: layoutNode,
@@ -155,8 +178,10 @@ export function replaceLayoutBlock(text: string, proposed: string) {
 export const layoutEdit = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('add'), parent: elementId, before: elementId.optional(), after: elementId.optional(),
     kind: z.enum(layoutKinds), direction: z.enum(layoutDirections).optional() }),
+  z.object({ operation: z.literal('add-beside'), node: elementId, side: z.enum(layoutSides),
+    kind: z.enum(layoutKinds), direction: z.enum(layoutDirections).optional(), viewport: z.enum(layoutViewports) }),
   z.object({ operation: z.literal('update'), node: elementId, fields: layoutFields,
-    clear: z.array(z.enum(['width', 'height', 'gap', 'padding'])).max(4).optional(),
+    clear: z.array(z.enum(['width', 'height', 'gap', 'padding', 'align', 'justify', 'alignSelf'])).max(7).optional(),
     responsiveSize: z.object({
       viewport: z.enum(layoutViewports),
       width: size.nullable().optional(), height: size.nullable().optional(), grow: z.number().min(0).nullable().optional(),
@@ -213,6 +238,42 @@ export function editLayoutBlock(text: string, model: LayoutModel, change: Layout
     }
     if (sequence) sequence.items.splice(index, 0, node);
     else parent.set('children', yaml.createNode([node]));
+  } else if (change.operation === 'add-beside') {
+    const siblings = yaml.getIn(path.slice(0, -1), true);
+    const index = path.at(-1);
+    const nodes = [...layoutNodes(model.root)];
+    const parent = nodes.find((node) => node.children?.some((child) => child.id === nodeId));
+    if (!parent || !layoutCanContain(parent) || !isSeq(siblings) || typeof index !== 'number') {
+      throw new Error('The block has no section to place another block beside it.');
+    }
+    const { side, viewport } = change;
+    const direction = side === 'left' || side === 'right' ? 'row' : 'column';
+    const before = side === 'left' || side === 'top';
+    const arrangement = layoutArrangement(parent, viewport);
+    const added = yaml.createNode(layoutNewBlock(id, change.kind, change.direction));
+    if (arrangement === direction) {
+      siblings.items.splice(index + (before ? 0 : 1), 0, added);
+    } else if (parent.type === 'container' && siblings.items.length === 1 && arrangement !== 'grid') {
+      const parentPath = path.slice(0, -2);
+      const directionPath = viewport === 'desktop' && !parent.responsive?.desktop?.direction
+        ? [...parentPath, 'direction'] : [...parentPath, 'responsive', viewport, 'direction'];
+      const existing = yaml.getIn(directionPath, true);
+      if (isScalar(existing)) existing.value = direction;
+      else yaml.setIn(directionPath, direction);
+      siblings.items.splice(index + (before ? 0 : 1), 0, added);
+    } else {
+      const identifiers = new Set([id, ...nodes.map((node) => node.id)]);
+      let groupId = id.slice(0, 58) + '-group';
+      for (let counter = 2; identifiers.has(groupId); counter++) {
+        const suffix = '-group-' + counter;
+        groupId = id.slice(0, 64 - suffix.length) + suffix;
+      }
+      const settings = { ...layoutNewBlock(groupId, 'container', direction), padding: 0 };
+      const anchor = siblings.items[index];
+      const children = before ? [added, anchor] : [anchor, added];
+      const responsive = viewport === 'mobile' && direction === 'row' ? { mobile: { direction } } : undefined;
+      siblings.items[index] = yaml.createNode({ ...settings, ...(responsive && { responsive }), children });
+    }
   } else if (change.operation === 'update') {
     for (const key of change.clear ?? []) yaml.deleteIn([...path, key]);
     for (const [key, value] of Object.entries(change.fields)) {

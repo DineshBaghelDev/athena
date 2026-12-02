@@ -229,6 +229,7 @@ type GraphProps = {
   editing?: {
     base: string; saving: boolean; save: (change: NodeUpdate) => Promise<string | null>;
     move: (change: NodeMove) => Promise<string | null>;
+    remove: (base: string, node: string) => Promise<string | null>;
     connector: (base: string, change: ConnectorChange) => Promise<string | null>;
     canUndo: boolean; canRedo: boolean; restore: (direction: 'undo' | 'redo') => Promise<boolean>;
   };
@@ -496,6 +497,12 @@ function Graph({ id, current, visible, showChanges, selected, onSelect, editing 
     if (saved) { onSelect(null); container.current?.focus({ preventScroll: true }); }
   }
 
+  async function removeNode(id: string) {
+    if (!editing || editing.saving) return;
+    const saved = await editing.remove(editing.base, id);
+    if (saved) { onSelect(null); container.current?.focus({ preventScroll: true }); }
+  }
+
   function editConnectorLabel(id: string) {
     const edge = visible.edges.find((edge) => edge.id === id);
     if (!editing || editing.saving || !edge) return;
@@ -637,12 +644,17 @@ function Graph({ id, current, visible, showChanges, selected, onSelect, editing 
           keyboardConnection({ anchor: nodeId, side, base: editing.base }, 1);
           return;
         }
-        if (element?.closest('button, input, textarea, [contenteditable]')) return;
+        if (element?.closest('button, input, textarea, select, [contenteditable], [role="textbox"]')) return;
         if (!modifier && selectedEdge && ['Delete', 'Backspace', 'Enter', 'Escape'].includes(event.key)) {
           event.preventDefault(); event.stopPropagation();
           if (event.key === 'Enter') editConnectorLabel(selectedEdge.id);
           else if (event.key === 'Escape') onSelect(null);
           else void removeConnector(selectedEdge.id);
+          return;
+        }
+        if (!modifier && event.key === 'Delete' && selected && !wire && !editing.saving && visible.nodes.some(({ id }) => id === selected)) {
+          event.preventDefault(); event.stopPropagation();
+          void removeNode(selected);
           return;
         }
         if (modifier && (event.key.toLowerCase() === 'z' || event.key.toLowerCase() === 'y')) {
@@ -694,7 +706,10 @@ function Graph({ id, current, visible, showChanges, selected, onSelect, editing 
             if (issue) { setNotice(issue); return; }
             setWire(null);
             void connectExisting(wire, { id: node.id, location: node.position, side: opposite[wire.side], issue: null });
-          } else if (!draft) { setEdgeLabel(null); setNotice(''); onSelect(node.id); }
+          } else if (!draft) {
+            setEdgeLabel(null); setNotice(''); onSelect(node.id);
+            if (!container.current?.contains(document.activeElement)) container.current?.focus({ preventScroll: true });
+          }
           else if ((draft.node ?? draftId) !== node.id) finishDraft();
         }}
         onNodeDoubleClick={(_, node) => rename(node)}
