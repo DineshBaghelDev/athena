@@ -590,7 +590,7 @@ Athena builds no generic UI components from scratch.
 | Icons | lucide-react. |
 | Graph canvas | React Flow (`@xyflow/react`) and its UI components (Controls, MiniMap, NodeToolbar, NodeResizer). |
 | Drag and drop (board, component tree) | dnd-kit. |
-| Code and Markdown editing | CodeMirror 6. |
+| Document editing | Tiptap for the continuous Visual editor in the prototype. The source editor exposes the same Markdown draft. CodeMirror 6 is planned for code and source editing. |
 | Keyboard shortcuts | react-hotkeys-hook. |
 
 - **Wireframe components:** the layout editor renders wireframe components (navbar, card, table, modal and so on) **from the same shadcn components** in a greyscale "wireframe" theme. The library is not reimplemented. As a result, the HTML export can emit matching shadcn/React code as a starting point.

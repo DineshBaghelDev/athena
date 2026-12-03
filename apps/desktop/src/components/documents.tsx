@@ -1,11 +1,13 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { Check, FileText, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { DocumentMarkdown, LiveMarkdown } from './live-markdown';
 import { documentLimit, documentMarkdown, type Document } from '../../../../packages/core/src/workspace.ts';
+
+const LiveMarkdown = lazy(async () => ({ default: (await import('./live-markdown')).LiveMarkdown }));
+const DocumentMarkdown = lazy(async () => ({ default: (await import('./live-markdown')).DocumentMarkdown }));
 
 export const newDocument = ':new';
 export type DocumentDraft = { base?: string; originalTitle: string; originalMarkdown: string; title: string; markdown: string };
@@ -73,11 +75,13 @@ export function DocumentSurface({ doc, draft, onNew, onChange, onSave, onDiscard
           <Button size="sm" type="button" variant="ghost" aria-pressed={mode === 'visual'} onClick={() => setMode('visual')}>Visual</Button>
           <Button size="sm" type="button" variant="ghost" aria-pressed={mode === 'source'} onClick={() => setMode('source')}>Source</Button>
         </div>
-        {mode === 'source' ? <Textarea aria-label="Markdown body" className="document-source" placeholder="Write in Markdown…" value={current.markdown}
-          readOnly={saving} onChange={(event) => onChange({ ...current, markdown: event.target.value })} /> :
-          mode === 'disk' && doc ? <div className="document-preview"><DocumentMarkdown markdown={documentMarkdown(doc.text)} /></div> :
-          <div className="document-live-panel"><LiveMarkdown key={(current.base ?? 'new') + ':' + revision} markdown={current.markdown} disabled={saving}
-            change={(markdown) => onChange({ ...current, markdown })} /></div>}
+        <Suspense fallback={<p role="status">Opening document…</p>}>
+          {mode === 'source' ? <Textarea autoFocus aria-label="Markdown body" className="document-source" placeholder="Write in Markdown…" value={current.markdown}
+            readOnly={saving} onChange={(event) => onChange({ ...current, markdown: event.target.value })} /> :
+            mode === 'disk' && doc ? <div className="document-preview"><DocumentMarkdown markdown={documentMarkdown(doc.text)} /></div> :
+            <div className="document-live-panel"><LiveMarkdown key={(current.base ?? 'new') + ':' + revision} markdown={current.markdown} disabled={saving}
+              change={(markdown) => onChange({ ...current, markdown })} openSource={() => setMode('source')} /></div>}
+        </Suspense>
         {tooLong && <p className="workspace-error" role="alert">Keep the document under {documentLimit.toLocaleString()} characters.</p>}
       </form>
     </div>

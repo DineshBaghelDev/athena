@@ -146,3 +146,12 @@ The test used a separate writable workspace. The default Northstar project was l
 | --- | --- |
 | Docs | Independent Chromium QA opened saved and blank documents directly, typed into rendered blocks, started the next paragraph with Enter, and saved with Ctrl+S while the editor had focus. Switching to Source and discarding a draft preserved the expected Markdown bytes, including comments, CRLF and BOM. |
 | Layouts | Independent Chromium QA used the button's Vertical position control in a workspace beside a sidebar. Centering worked in stacks, rows and grids, while horizontal placement stayed independent. Phone reflow, clearing a legacy position, shorter containers, screen Height and reopening the layout were exercised. |
+
+## 2026-12-03 — Tiptap document editor
+
+| Check | Result |
+| --- | --- |
+| Continuous editing | Independent Chromium QA created and edited a formatted document with headings, bold, italic, both list types, and undo and redo. The Markdown draft survived switching views, saving, and reopening. |
+| Markdown preservation | Independent production-preview QA checked legacy Source editing and preserved unrelated raw Markdown, including duplicate-looking paragraphs with different delimiters, a tilde fence, blank lines, frontmatter, BOM and CRLF. Four automated tests cover source preservation, literal text, separate lists, and Source fallback. |
+| Production build and review | `pnpm build` passed. An independent code review rechecked Markdown serialization and modifier-click links after fixes. The local preview served the new editor with the existing workspace revision. |
+| Full test suite | All 33 tests passed with Node test concurrency set to 1. The first parallel run timed out in the MCP integration test. |
